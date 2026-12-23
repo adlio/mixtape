@@ -62,7 +62,7 @@ aws-smithy-runtime-api = { version = "1.7", features = ["client", "http-1x"] }
 
 # Database
 rusqlite = { version = "0.44", features = ["bundled"] }
-sqlparser = "0.61"
+sqlparser = { version = "0.61", features = ["visitor"] }
 
 # Utilities
 base64 = "0.22"

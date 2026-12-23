@@ -20,6 +20,27 @@ pub enum ConfigError {
     },
 }
 
+/// Remove the built-in `main` or `temp` schema and any quotes from a table name.
+fn normalize_table_name(name: &str) -> &str {
+    let name = match name.split_once('.') {
+        Some((schema, table))
+            if schema.eq_ignore_ascii_case("main") || schema.eq_ignore_ascii_case("temp") =>
+        {
+            table
+        }
+        _ => name,
+    };
+    [('"', '"'), ('`', '`'), ('[', ']')]
+        .into_iter()
+        .find_map(|(open, close)| name.strip_prefix(open)?.strip_suffix(close))
+        .unwrap_or(name)
+}
+
+/// Compare table names the way SQLite does, ignoring ASCII case.
+fn same_table(a: &str, b: &str) -> bool {
+    normalize_table_name(a).eq_ignore_ascii_case(normalize_table_name(b))
+}
+
 /// Table permission mode - either allow specific tables or deny specific tables
 #[derive(Debug, Clone, Default)]
 pub enum TablePermissionMode {
@@ -33,12 +54,24 @@ pub enum TablePermissionMode {
 }
 
 impl TablePermissionMode {
-    /// Check if access to a table is allowed
+    /// Check if access to a table is allowed.
+    ///
+    /// Names are matched like SQLite matches them: case doesn't matter, and
+    /// `main.users` is the same table as `users`. A table in an attached database
+    /// must be allowed by its full name, such as `other.users`, but is denied by
+    /// either its full name or its table name alone.
     pub fn is_allowed(&self, table: &str) -> bool {
         match self {
             TablePermissionMode::AllowAll => true,
-            TablePermissionMode::AllowList(allowed) => allowed.contains(table),
-            TablePermissionMode::DenyList(denied) => !denied.contains(table),
+            TablePermissionMode::AllowList(allowed) => {
+                allowed.iter().any(|name| same_table(name, table))
+            }
+            TablePermissionMode::DenyList(denied) => {
+                let unqualified = table.rsplit('.').next().unwrap_or(table);
+                !denied
+                    .iter()
+                    .any(|name| same_table(name, table) || same_table(name, unqualified))
+            }
         }
     }
 
@@ -70,16 +103,32 @@ impl TablePermissionMode {
 }
 
 /// Table permissions for read and write operations
+///
+/// A view is checked under its own name. A query on an existing view doesn't need
+/// permission for the tables behind it, so restrict views of a restricted table too.
+///
+/// Writing to a table doesn't require read permission on it, even when the
+/// statement's conditions look at its columns. The number of affected rows can
+/// therefore reveal something about a table that is writable but not readable.
 #[derive(Debug, Clone, Default)]
 pub struct TablePermissions {
-    /// Tables allowed/denied for read operations (SELECT)
+    /// Tables allowed/denied for read operations (any table a statement takes data from)
     pub read: TablePermissionMode,
 
-    /// Tables allowed/denied for write operations (INSERT, UPDATE, DELETE)
+    /// Tables allowed/denied for write operations (INSERT, UPDATE, DELETE,
+    /// and creating, altering or dropping tables, views, indexes and triggers)
     pub write: TablePermissionMode,
 }
 
 impl TablePermissions {
+    /// Returns true if any table is restricted for reading or writing
+    pub(crate) fn is_restricted(&self) -> bool {
+        !matches!(
+            (&self.read, &self.write),
+            (TablePermissionMode::AllowAll, TablePermissionMode::AllowAll)
+        )
+    }
+
     /// Create permissions that allow all operations
     pub fn allow_all() -> Self {
         Self::default()
@@ -381,5 +430,30 @@ mod tests {
         assert!(!config.can_write("products"));
         assert!(config.can_write("orders"));
         assert!(!config.can_write("secrets"));
+    }
+
+    #[test]
+    fn test_table_names_match_like_sqlite() {
+        for spelling in [
+            "Secrets",
+            "main.secrets",
+            "TEMP.SECRETS",
+            "\"secrets\"",
+            "[secrets]",
+        ] {
+            assert!(!TablePermissionMode::deny(["secrets"]).is_allowed(spelling));
+            assert!(!TablePermissionMode::deny([spelling]).is_allowed("secrets"));
+            assert!(TablePermissionMode::allow(["secrets"]).is_allowed(spelling));
+            assert!(TablePermissionMode::allow([spelling]).is_allowed("secrets"));
+        }
+    }
+
+    #[test]
+    fn test_attached_database_tables() {
+        assert!(!TablePermissionMode::allow(["users"]).is_allowed("other.users"));
+        assert!(TablePermissionMode::allow(["other.users"]).is_allowed("other.users"));
+        assert!(!TablePermissionMode::deny(["users"]).is_allowed("other.users"));
+        assert!(!TablePermissionMode::deny(["other.users"]).is_allowed("other.users"));
+        assert!(TablePermissionMode::deny(["other.users"]).is_allowed("users"));
     }
 }

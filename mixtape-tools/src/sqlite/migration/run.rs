@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use crate::sqlite::error::SqliteToolError;
 use crate::sqlite::manager::DATABASE_MANAGER;
-use chrono::Utc;
+use jiff::Timestamp;
 
 use super::{compute_checksum, ensure_migrations_table, MIGRATIONS_TABLE};
 
@@ -84,7 +84,7 @@ impl Tool for RunMigrationsTool {
                 tx.execute_batch(&sql)?;
 
                 // Mark as applied
-                let applied_at = Utc::now().to_rfc3339();
+                let applied_at = Timestamp::now().to_string();
                 tx.execute(
                     &format!("UPDATE {MIGRATIONS_TABLE} SET applied_at = ?1 WHERE version = ?2"),
                     rusqlite::params![applied_at, version],

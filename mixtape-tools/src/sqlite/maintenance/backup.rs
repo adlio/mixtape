@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use crate::sqlite::error::SqliteToolError;
 use crate::sqlite::manager::with_connection;
-use chrono::Local;
+use jiff::ZonedDateTime;
 use std::path::PathBuf;
 
 /// Input for database backup
@@ -54,7 +54,7 @@ impl Tool for BackupDatabaseTool {
                 Some(p) => p,
                 None => {
                     // Create timestamped backup in same directory
-                    let timestamp = Local::now().format("%Y%m%d_%H%M%S");
+                    let timestamp = ZonedDateTime::now().strftime("%Y%m%d_%H%M%S");
                     let stem = source_db_pathbuf
                         .file_stem()
                         .and_then(|s| s.to_str())

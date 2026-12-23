@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
+- The default output limit is 32,000 tokens, or the model's own limit if that is lower, up from 4,096. Bedrock reserves this amount from your token quota when a request starts, so accounts with a low quota may want to set `with_max_tokens`.
 - Kimi K3 accepts all six documented reasoning effort levels.
 
 ### Deprecated

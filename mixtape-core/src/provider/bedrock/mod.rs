@@ -176,9 +176,6 @@ fn collect_error_messages(err: &dyn StdError, messages: &mut Vec<String>) {
     }
 }
 
-/// Default maximum tokens to generate
-const DEFAULT_MAX_TOKENS: i32 = 4096;
-
 // Re-export InferenceProfile from model module for backwards compatibility
 pub use crate::model::InferenceProfile;
 
@@ -467,7 +464,7 @@ impl BedrockProvider {
             model_name: model.name().to_owned(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: DEFAULT_MAX_TOKENS,
+            max_tokens: super::default_max_tokens(model.max_output_tokens()),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -492,7 +489,7 @@ impl BedrockProvider {
             model_name: model.name().to_owned(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: DEFAULT_MAX_TOKENS,
+            max_tokens: super::default_max_tokens(model.max_output_tokens()),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -518,7 +515,7 @@ impl BedrockProvider {
             model_name: model.name().to_owned(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: DEFAULT_MAX_TOKENS,
+            max_tokens: super::default_max_tokens(model.max_output_tokens()),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -608,6 +605,9 @@ impl BedrockProvider {
     }
 
     /// Set the maximum number of tokens to generate per request
+    ///
+    /// Thinking counts towards this limit. The default is 32,000, or the model's
+    /// own output limit if that is lower.
     pub fn with_max_tokens(mut self, max_tokens: i32) -> Self {
         self.max_tokens = max_tokens;
         self
@@ -1734,7 +1734,7 @@ mod tests {
         let client = TestBedrockClient::new();
         let provider = BedrockProvider::with_bedrock_client(Arc::new(client), TEST_MODEL);
 
-        assert_eq!(provider.max_tokens, DEFAULT_MAX_TOKENS);
+        assert_eq!(provider.max_tokens, 4_096);
         assert!(provider.temperature.is_none());
         assert!(provider.top_p.is_none());
         assert!(provider.top_k.is_none());

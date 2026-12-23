@@ -339,12 +339,13 @@ Agent::builder().anthropic(ClaudeSonnet5_6, api_key).build().await?;
 Bedrock supports Claude, Nova, Mistral, Llama, DeepSeek, Qwen, Gemma, Kimi, and others.
 `BEDROCK_MODEL_CATALOG` lists current model IDs and limits, including GPT and Grok.
 
-Claude 5 models think by default, and that thinking counts towards `max_tokens` (4,096
-unless you change it). Set a higher limit, and choose how hard the model works:
+Claude 5 models think by default, and that thinking counts towards `max_tokens`. The
+default is 32,000, or the model's own limit if that is lower. For long coding tasks, raise
+it and choose how hard the model works:
 
 ```rust
 let provider = AnthropicProvider::from_env(ClaudeOpus5_6)?
-    .with_max_tokens(32_000)
+    .with_max_tokens(64_000)
     .with_thinking_effort("high"); // low, medium, high, xhigh or max
 ```
 

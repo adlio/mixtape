@@ -91,7 +91,7 @@ impl BedrockResponsesProvider {
             model_name: model.name().into(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: model.max_output_tokens().min(4096) as i32,
+            max_tokens: crate::provider::default_max_tokens(model.max_output_tokens()),
             reasoning_effort: None,
             tool_choice: None,
             output_schema: None,
@@ -149,6 +149,10 @@ impl BedrockResponsesProvider {
         Ok(self)
     }
 
+    /// Set the maximum number of tokens to generate per request
+    ///
+    /// Thinking counts towards this limit. The default is 32,000, or the model's
+    /// own output limit if that is lower.
     pub fn with_max_tokens(mut self, max_tokens: i32) -> Self {
         self.max_tokens = max_tokens;
         self

@@ -190,6 +190,21 @@ pub trait ModelProvider: Send + Sync {
     }
 }
 
+/// Output limit used when the caller sets none.
+///
+/// Thinking counts towards this limit, so it leaves room for both reasoning and
+/// an answer. It stops short of the largest model limits because Bedrock reserves
+/// the whole value from the account's token quota when a request starts, and the
+/// Anthropic client gives up on a request after ten minutes.
+#[cfg(any(feature = "anthropic", feature = "bedrock"))]
+const DEFAULT_MAX_TOKENS: usize = 32_000;
+
+/// The default output limit for a model, never above the model's own limit.
+#[cfg(any(feature = "anthropic", feature = "bedrock"))]
+pub(crate) fn default_max_tokens(max_output_tokens: usize) -> i32 {
+    max_output_tokens.min(DEFAULT_MAX_TOKENS) as i32
+}
+
 /// Claude models that check replayed thinking against the preceding history.
 /// Accepts an Anthropic model ID or a Bedrock base model ID.
 /// See <https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks>.
@@ -252,5 +267,18 @@ impl ModelProvider for std::sync::Arc<dyn ModelProvider> {
         (**self)
             .generate_stream(messages, tools, system_prompt)
             .await
+    }
+}
+
+#[cfg(all(test, any(feature = "anthropic", feature = "bedrock")))]
+mod tests {
+    use super::default_max_tokens;
+
+    #[test]
+    fn default_output_limit_never_exceeds_the_model_limit() {
+        assert_eq!(default_max_tokens(128_000), 32_000);
+        assert_eq!(default_max_tokens(32_000), 32_000);
+        assert_eq!(default_max_tokens(8_192), 8_192);
+        assert_eq!(default_max_tokens(1_024), 1_024);
     }
 }

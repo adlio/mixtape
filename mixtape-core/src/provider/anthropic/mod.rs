@@ -21,9 +21,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use streaming::StreamAssembler;
 
-/// Default maximum tokens to generate
-const DEFAULT_MAX_TOKENS: i32 = 4096;
-
 // ===== Error Classification =====
 
 fn classify_anthropic_error(err: &AnthropicError) -> ProviderError {
@@ -136,7 +133,7 @@ impl AnthropicProvider {
             model_name: model.name().to_owned(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: DEFAULT_MAX_TOKENS,
+            max_tokens: super::default_max_tokens(model.max_output_tokens()),
             temperature: None,
             top_p: None,
             top_k: None,
@@ -149,6 +146,9 @@ impl AnthropicProvider {
     }
 
     /// Set the maximum number of tokens to generate per request
+    ///
+    /// Thinking counts towards this limit. The default is 32,000, or the model's
+    /// own output limit if that is lower.
     pub fn with_max_tokens(mut self, max_tokens: i32) -> Self {
         self.max_tokens = max_tokens;
         self
@@ -746,7 +746,7 @@ mod tests {
         let provider = AnthropicProvider::new("sk-ant-test", test_model).unwrap();
 
         // Default max tokens
-        assert_eq!(provider.max_tokens, DEFAULT_MAX_TOKENS);
+        assert_eq!(provider.max_tokens, 32_000);
         // No temperature by default
         assert!(provider.temperature.is_none());
         // No top_p by default

@@ -47,7 +47,7 @@ mime_guess.workspace = true
 # Web scraping
 html2md.workspace = true
 robotstxt.workspace = true
-readability-rust.workspace = true
+dom_smoothie.workspace = true
 
 # AWS
 aws-config.workspace = true

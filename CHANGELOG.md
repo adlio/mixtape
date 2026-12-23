@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** dates in the public API are `jiff::Timestamp` instead of `chrono::DateTime<Utc>`, because `chrono` is no longer maintained. This affects `Session`, `SessionMessage`, `SessionSummary`, `SessionInfo`, `Grant` and `AgentEvent::SessionResumed`. Saved sessions and permission grants still load.
+- The fetch tool extracts articles with `dom_smoothie` instead of the unmaintained `readability-rust`. Page titles now come from the page's title metadata, where some came from a heading before, and the extracted text can differ slightly.
 - MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
 - MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.

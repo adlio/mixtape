@@ -1,6 +1,6 @@
 use crate::prelude::*;
+use dom_smoothie::Readability;
 use html2md::parse_html;
-use readability_rust::Readability;
 use reqwest::Client;
 use robotstxt::DefaultMatcher;
 use std::time::Duration;
@@ -103,18 +103,9 @@ impl FetchTool {
 
     /// Extract main content from HTML using Mozilla's Readability algorithm
     fn extract_content(&self, html: &str, _url: &str) -> (Option<String>, String) {
-        // Try to use readability-rust for intelligent content extraction
-        match Readability::new(html, None) {
-            Ok(mut parser) => {
-                if let Some(article) = parser.parse() {
-                    // Successfully extracted article content with title and HTML content
-                    let content = article.content.unwrap_or_else(|| html.to_string());
-                    return (article.title, content);
-                }
-            }
-            Err(_) => {
-                // If readability fails, fall back to returning the full HTML
-            }
+        if let Ok(article) = Readability::new(html, None, None).and_then(|mut r| r.parse()) {
+            let title = Some(article.title).filter(|title| !title.is_empty());
+            return (title, article.content.to_string());
         }
 
         // Fallback: return the entire HTML if readability extraction fails
@@ -707,8 +698,7 @@ mod tests {
         "#;
 
         let (title, content) = tool.extract_content(html, "https://example.com/test");
-        // Readability may extract the H1 as title if it's more prominent than <title>
-        assert_eq!(title, Some("Main Content".to_string()));
+        assert_eq!(title, Some("Test Page".to_string()));
         // The content should include the article body
         assert!(content.contains("This is the article content"));
         // Navigation and footer should be removed by readability
@@ -781,7 +771,7 @@ mod tests {
         let output = result.as_text();
 
         assert!(output.contains("URL:"));
-        assert!(output.contains("Title: Main Heading"));
+        assert!(output.contains("Title: Test Article"));
         assert!(output.contains("main content"));
     }
 

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
+- MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
@@ -41,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375. Two `rmcp` advisories remain, because their fixes need a new major version.
+- Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
+- Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
 
 ## [0.6.0] - 2026-11-04
 

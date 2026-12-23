@@ -80,7 +80,10 @@ shellexpand = "3.1"
 log = "0.4"
 
 # MCP
-rmcp = { version = "0.11", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+# rmcp's HTTP transport takes a reqwest 0.13 client. The rest of the workspace
+# stays on 0.12 because reqwest-eventsource requires it.
+reqwest-mcp = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
+rmcp = { version = "3.17", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 
 # CLI
 rustyline = "14.0"

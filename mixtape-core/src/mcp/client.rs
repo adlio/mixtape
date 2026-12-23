@@ -4,12 +4,40 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use rmcp::transport::TokioChildProcess;
-use rmcp::{model::CallToolRequestParam, RoleClient, ServiceExt};
+use rmcp::{model::CallToolRequestParams, RoleClient, ServiceExt};
 use std::sync::Arc;
 use tokio::process::Command;
 use tokio::sync::RwLock;
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest_mcp::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest_mcp::{redirect, StatusCode};
+
+const MAX_REDIRECTS: usize = 10;
+
+/// Follow only same-origin 307 and 308 redirects.
+///
+/// Other redirects would send configured headers, which often hold credentials,
+/// to another host, or turn the POST into a GET without its body.
+fn same_origin_redirects() -> redirect::Policy {
+    redirect::Policy::custom(|attempt| {
+        let keeps_body = matches!(
+            attempt.status(),
+            StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+        );
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|original| original.origin() == attempt.url().origin());
+
+        if !keeps_body || !same_origin {
+            attempt.stop()
+        } else if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else {
+            attempt.follow()
+        }
+    })
+}
 
 /// MCP client wrapper that provides lazy connection and tool access
 pub struct McpClient {
@@ -88,12 +116,20 @@ impl McpClient {
                     header_map.insert(header_name, header_value);
                 }
 
-                let http_client = reqwest::Client::builder()
+                // Build the client here rather than using rmcp's default, which
+                // panics if the system has no CA certificates.
+                let mut builder = reqwest_mcp::Client::builder()
                     .default_headers(header_map)
-                    .build()
-                    .map_err(|e| {
-                        McpError::Transport(format!("Failed to create HTTP client: {}", e))
-                    })?;
+                    .redirect(same_origin_redirects())
+                    .pool_max_idle_per_host(0);
+                if url.starts_with("http://") {
+                    // Plain HTTP never uses TLS, since redirects stay on the
+                    // same origin, so it should not need CA certificates.
+                    builder = builder.tls_certs_only([]);
+                }
+                let http_client = builder.build().map_err(|e| {
+                    McpError::Transport(format!("Failed to create HTTP client: {e:?}"))
+                })?;
 
                 // Create transport with custom client
                 let transport = StreamableHttpClientTransport::with_client(http_client, config);
@@ -157,10 +193,8 @@ impl McpClient {
             .as_ref()
             .ok_or_else(|| McpError::Connection("Not connected".to_string()))?;
 
-        let params = CallToolRequestParam {
-            name: name.into(),
-            arguments: arguments.as_object().cloned(),
-        };
+        let mut params = CallToolRequestParams::new(name);
+        params.arguments = arguments.as_object().cloned();
 
         let result = service
             .call_tool(params)

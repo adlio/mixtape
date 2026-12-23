@@ -83,23 +83,104 @@ impl ReadQueryTool {
             .any(|prefix| normalized.starts_with(prefix))
     }
 
+    /// Whether this is something other than a PRAGMA, or a PRAGMA that only
+    /// reports information.
+    ///
+    /// This has to be decided before SQLite sees the query, because some pragmas
+    /// take effect as soon as they are prepared, even behind EXPLAIN. SQLite also
+    /// calls pragmas that change connection settings read-only.
+    fn is_safe_to_prepare(sql: &str) -> bool {
+        let sql = sql.trim().to_ascii_lowercase();
+        let mut words = sql.split_whitespace();
+        match words.next() {
+            Some("pragma") => is_inspection_pragma(sql["pragma".len()..].trim()),
+            Some("explain") => {
+                let mut word = words.next().unwrap_or_default();
+                if word == "query" && words.next() == Some("plan") {
+                    word = words.next().unwrap_or_default();
+                }
+                let keyword = word
+                    .split(|c: char| !c.is_ascii_alphabetic())
+                    .next()
+                    .unwrap_or_default();
+                EXPLAINABLE.contains(&keyword)
+            }
+            // Something other than whitespace follows the keyword, like a comment
+            Some(word) => !word.starts_with("pragma") && !word.starts_with("explain"),
+            None => false,
+        }
+    }
+
     /// Whether running this statement leaves the database file unchanged.
     ///
     /// The query's first word can't tell, because `WITH` can also introduce an
-    /// INSERT, UPDATE or DELETE and some pragmas write, so this asks SQLite.
+    /// INSERT, UPDATE or DELETE, so this asks SQLite. It counts EXPLAIN of a
+    /// write as a write, although EXPLAIN doesn't run the statement. Pragmas
+    /// were checked before the statement was prepared.
     fn leaves_database_unchanged(stmt: &rusqlite::Statement, sql: &str) -> bool {
-        // SQLite reports these two as writes, but EXPLAIN doesn't run the
-        // statement, and without a value the pragma only shows the journal mode
-        let is_explain = stmt.is_explain() != 0;
-        let shows_journal_mode = sql
-            .trim()
-            .trim_end_matches(';')
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .eq(["pragma", "journal_mode"]);
-
-        stmt.readonly() || is_explain || shows_journal_mode
+        let is_pragma = sql.trim().to_ascii_lowercase().starts_with("pragma");
+        stmt.readonly() || stmt.is_explain() != 0 || is_pragma
     }
+}
+
+/// Statements that EXPLAIN is allowed on
+const EXPLAINABLE: [&str; 6] = ["select", "with", "insert", "update", "delete", "replace"];
+
+/// Pragmas that report information about the table, index or limit passed to them
+const INSPECTION_PRAGMAS: [&str; 10] = [
+    "foreign_key_check",
+    "foreign_key_list",
+    "index_info",
+    "index_list",
+    "index_xinfo",
+    "integrity_check",
+    "quick_check",
+    "table_info",
+    "table_list",
+    "table_xinfo",
+];
+
+/// Pragmas that report a setting, but change it when they are given a value
+const SETTING_PRAGMAS: [&str; 27] = [
+    "application_id",
+    "auto_vacuum",
+    "busy_timeout",
+    "cache_size",
+    "collation_list",
+    "compile_options",
+    "data_version",
+    "database_list",
+    "defer_foreign_keys",
+    "encoding",
+    "foreign_keys",
+    "freelist_count",
+    "function_list",
+    "journal_mode",
+    "journal_size_limit",
+    "locking_mode",
+    "max_page_count",
+    "mmap_size",
+    "module_list",
+    "page_count",
+    "page_size",
+    "pragma_list",
+    "schema_version",
+    "secure_delete",
+    "synchronous",
+    "temp_store",
+    "user_version",
+];
+
+/// Check the lowercase text after the PRAGMA keyword, `[schema.]name[(argument)]`.
+fn is_inspection_pragma(pragma: &str) -> bool {
+    let pragma = pragma.trim_end_matches(';').trim_end();
+    let name_end = pragma.find(['(', '=']).unwrap_or(pragma.len());
+    let (name, argument) = pragma.split_at(name_end);
+    let name = match name.split_once('.') {
+        Some((_schema, name)) => name.trim(),
+        None => name.trim(),
+    };
+    INSPECTION_PRAGMAS.contains(&name) || (argument.is_empty() && SETTING_PRAGMAS.contains(&name))
 }
 
 impl Tool for ReadQueryTool {
@@ -119,6 +200,14 @@ impl Tool for ReadQueryTool {
             return Err(SqliteToolError::InvalidQuery(
                 "Only SELECT, PRAGMA, EXPLAIN, and WITH...SELECT queries are allowed. Use sqlite_write_query for modifications.".to_string()
             ).into());
+        }
+
+        if !Self::is_safe_to_prepare(&input.query) {
+            return Err(SqliteToolError::InvalidQuery(
+                "Only pragmas that report information are allowed, without assigning a value."
+                    .to_string(),
+            )
+            .into());
         }
 
         let query = input.query;
@@ -556,8 +645,6 @@ mod tests {
             "WITH x AS (SELECT 1) DELETE FROM users RETURNING *",
             "WITH x AS (SELECT 1) UPDATE users SET name = 'Bob'",
             "WITH x AS (SELECT 2) INSERT INTO users SELECT *, 'Bob' FROM x",
-            "PRAGMA user_version = 3",
-            "PRAGMA journal_mode = WAL",
         ] {
             let error = ReadQueryTool
                 .execute(ReadQueryInput::new(query).db_path(db.key()))
@@ -569,8 +656,43 @@ mod tests {
 
         let rows = db.query("SELECT id, name FROM users");
         assert_eq!(rows, [[serde_json::json!(1), serde_json::json!("Alice")]]);
+    }
+
+    #[tokio::test]
+    async fn test_pragmas_that_change_something_are_rejected() {
+        let db = TestDatabase::with_schema("CREATE TABLE users (id INTEGER)").await;
+
+        for query in [
+            "PRAGMA user_version = 3",
+            "PRAGMA user_version(3)",
+            "PRAGMA main.user_version=3",
+            "PRAGMA journal_mode = WAL",
+            "PRAGMA foreign_keys = OFF",
+            "pragma foreign_keys(0);",
+            "PRAGMA/**/foreign_keys = OFF",
+            "PRAGMA /**/ foreign_keys = OFF",
+            "PRAGMA \"foreign_keys\" = OFF",
+            "EXPLAIN PRAGMA foreign_keys = OFF",
+            "EXPLAIN/**/PRAGMA foreign_keys = OFF",
+            "EXPLAIN /**/ PRAGMA foreign_keys = OFF",
+            "EXPLAIN QUERY PLAN PRAGMA foreign_keys = OFF",
+            "EXPLAIN QUERY/**/PLAN PRAGMA foreign_keys = OFF",
+            "PRAGMA writable_schema = ON",
+            "PRAGMA wal_checkpoint",
+            "PRAGMA optimize",
+            "PRAGMA incremental_vacuum",
+            "PRAGMA shrink_memory",
+        ] {
+            let result = ReadQueryTool
+                .execute(ReadQueryInput::new(query).db_path(db.key()))
+                .await;
+            assert!(result.is_err(), "{query}");
+        }
+
         assert_eq!(db.query("PRAGMA user_version"), [[0]]);
         assert_eq!(db.query("PRAGMA journal_mode"), [["delete"]]);
+        assert_eq!(db.query("PRAGMA foreign_keys"), [[1]]);
+        assert_eq!(db.query("PRAGMA writable_schema"), [[0]]);
     }
 
     #[tokio::test]
@@ -588,7 +710,12 @@ mod tests {
             "PRAGMA journal_mode",
             "pragma journal_mode;",
             "PRAGMA user_version",
+            "PRAGMA main.user_version",
+            "PRAGMA foreign_keys",
             "PRAGMA integrity_check",
+            "PRAGMA integrity_check(5)",
+            "PRAGMA table_info(users)",
+            "PRAGMA main.table_info = users",
         ] {
             let result = ReadQueryTool
                 .execute(ReadQueryInput::new(query).db_path(db.key()))

@@ -41,7 +41,7 @@ pub struct ModelResponse {
 /// This is provider-agnostic - the same model has the same
 /// context window whether accessed via Bedrock or Anthropic.
 pub trait Model: Send + Sync {
-    /// Human-readable model name (e.g., "Claude Sonnet 4.5")
+    /// Human-readable model name (e.g., "Claude Sonnet 5.6")
     fn name(&self) -> &str;
 
     /// Maximum input context tokens
@@ -158,16 +158,25 @@ pub enum InferenceProfile {
     Global,
 }
 
+/// Prefixes Bedrock puts before a base model ID in a system inference-profile ID.
+const ROUTING_PREFIXES: [&str; 8] = ["us.", "ca.", "eu.", "apac.", "au.", "in.", "jp.", "global."];
+
+/// Remove the geographic or global routing prefix from an inference-profile ID.
+/// Base model IDs and ARNs are returned unchanged.
+pub(crate) fn strip_routing_prefix(model_id: &str) -> &str {
+    ROUTING_PREFIXES
+        .iter()
+        .find_map(|prefix| model_id.strip_prefix(prefix))
+        .unwrap_or(model_id)
+}
+
 impl InferenceProfile {
     /// Apply this inference profile to a base model ID
     ///
     /// Returns the full model ID to use with Bedrock API. An already-qualified
     /// profile ID or ARN is an exact target and is never prefixed or rerouted.
     pub fn apply_to(&self, base_model_id: &str) -> String {
-        if base_model_id.starts_with("arn:")
-            || ["us.", "eu.", "apac.", "au.", "in.", "jp.", "global."]
-                .iter()
-                .any(|prefix| base_model_id.starts_with(prefix))
+        if base_model_id.starts_with("arn:") || strip_routing_prefix(base_model_id) != base_model_id
         {
             return base_model_id.to_owned();
         }
@@ -196,7 +205,7 @@ pub trait BedrockModel: Model {
     /// The Bedrock model ID
     ///
     /// This is the full model identifier used in Bedrock API calls,
-    /// e.g., "anthropic.claude-sonnet-4-5-20250929-v1:0"
+    /// e.g., "anthropic.claude-sonnet-5-6"
     fn bedrock_id(&self) -> &str;
 
     /// The default inference profile for this model
@@ -215,7 +224,7 @@ pub trait BedrockModel: Model {
 pub trait AnthropicModel: Model {
     /// The Anthropic API model ID
     ///
-    /// e.g., "claude-sonnet-4-5-20250929"
+    /// e.g., "claude-sonnet-5-6"
     fn anthropic_id(&self) -> &'static str;
 }
 

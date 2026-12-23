@@ -13,7 +13,7 @@
 //! cargo run --example model_verification -- --vendors anthropic,amazon
 //!
 //! # Run specific models
-//! cargo run --example model_verification -- --models ClaudeSonnet4_5,NovaPro
+//! cargo run --example model_verification -- --models ClaudeSonnet5_6,NovaPro
 //!
 //! # Combine filters
 //! cargo run --example model_verification -- --vendors meta --models Llama3_3_70B
@@ -136,20 +136,74 @@ struct ModelInfo {
 const MODELS: &[ModelInfo] = &[
     // Anthropic Claude
     ModelInfo {
-        key: "Claude3_7Sonnet",
-        name: "Claude 3.7 Sonnet",
+        key: "ClaudeOpus5_6",
+        name: "Claude Opus 5.6",
         vendor: "anthropic",
         supports_tools: true,
     },
     ModelInfo {
-        key: "ClaudeOpus4",
-        name: "Claude Opus 4",
+        key: "ClaudeSonnet5_6",
+        name: "Claude Sonnet 5.6",
         vendor: "anthropic",
         supports_tools: true,
     },
     ModelInfo {
-        key: "ClaudeSonnet4",
-        name: "Claude Sonnet 4",
+        key: "ClaudeHaiku5_5",
+        name: "Claude Haiku 5.5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeFable5_2",
+        name: "Claude Fable 5.2",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeFable5_1",
+        name: "Claude Fable 5.1",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeFable5",
+        name: "Claude Fable 5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeOpus5_5",
+        name: "Claude Opus 5.5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeSonnet5_5",
+        name: "Claude Sonnet 5.5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeOpus5",
+        name: "Claude Opus 5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeSonnet5",
+        name: "Claude Sonnet 5",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeOpus4_8",
+        name: "Claude Opus 4.8",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
+    ModelInfo {
+        key: "ClaudeOpus4_7",
+        name: "Claude Opus 4.7",
         vendor: "anthropic",
         supports_tools: true,
     },
@@ -183,6 +237,12 @@ const MODELS: &[ModelInfo] = &[
         vendor: "anthropic",
         supports_tools: true,
     },
+    ModelInfo {
+        key: "ClaudeSonnet4_6",
+        name: "Claude Sonnet 4.6",
+        vendor: "anthropic",
+        supports_tools: true,
+    },
     // Amazon Nova
     ModelInfo {
         key: "NovaMicro",
@@ -205,12 +265,6 @@ const MODELS: &[ModelInfo] = &[
     ModelInfo {
         key: "NovaPro",
         name: "Nova Pro",
-        vendor: "amazon",
-        supports_tools: true,
-    },
-    ModelInfo {
-        key: "NovaPremier",
-        name: "Nova Premier",
         vendor: "amazon",
         supports_tools: true,
     },
@@ -267,13 +321,6 @@ const MODELS: &[ModelInfo] = &[
         key: "VoxtralSmall24B",
         name: "Voxtral Small 24B",
         vendor: "mistral",
-        supports_tools: true,
-    },
-    // Cohere
-    ModelInfo {
-        key: "CohereCommandRPlus",
-        name: "Command R+",
-        vendor: "cohere",
         supports_tools: true,
     },
     // Qwen
@@ -384,38 +431,7 @@ const MODELS: &[ModelInfo] = &[
         vendor: "meta",
         supports_tools: true,
     },
-    // Meta Llama 3.2
-    ModelInfo {
-        key: "Llama3_2_90B",
-        name: "Llama 3.2 90B",
-        vendor: "meta",
-        supports_tools: true,
-    },
-    ModelInfo {
-        key: "Llama3_2_11B",
-        name: "Llama 3.2 11B",
-        vendor: "meta",
-        supports_tools: true,
-    },
-    ModelInfo {
-        key: "Llama3_2_3B",
-        name: "Llama 3.2 3B",
-        vendor: "meta",
-        supports_tools: false, // AWS Bedrock: "This model doesn't support tool use"
-    },
-    ModelInfo {
-        key: "Llama3_2_1B",
-        name: "Llama 3.2 1B",
-        vendor: "meta",
-        supports_tools: false, // AWS Bedrock: "This model doesn't support tool use"
-    },
     // Meta Llama 3.1
-    ModelInfo {
-        key: "Llama3_1_405B",
-        name: "Llama 3.1 405B",
-        vendor: "meta",
-        supports_tools: true,
-    },
     ModelInfo {
         key: "Llama3_1_70B",
         name: "Llama 3.1 70B",
@@ -474,24 +490,22 @@ macro_rules! bedrock_provider_match {
     };
 }
 
+#[allow(deprecated)] // Bedrock still serves Sonnet 4.5 and Opus 4.1.
 async fn create_provider(key: &str) -> Option<Arc<dyn ModelProvider>> {
     bedrock_provider_match!(
         key,
         // Anthropic Claude
-        Claude3_7Sonnet,
-        ClaudeOpus4,
         ClaudeOpus4_1,
         ClaudeOpus4_5,
         ClaudeOpus4_6,
-        ClaudeSonnet4,
         ClaudeSonnet4_5,
+        ClaudeSonnet4_6,
         ClaudeHaiku4_5,
         // Amazon Nova
         NovaMicro,
         NovaLite,
         Nova2Lite,
         NovaPro,
-        NovaPremier,
         Nova2Sonic,
         // Mistral
         MistralLarge3,
@@ -502,8 +516,6 @@ async fn create_provider(key: &str) -> Option<Arc<dyn ModelProvider>> {
         PixtralLarge,
         VoxtralMini3B,
         VoxtralSmall24B,
-        // Cohere
-        CohereCommandRPlus,
         // Alibaba Qwen
         Qwen3_235B,
         Qwen3Coder480B,
@@ -526,11 +538,6 @@ async fn create_provider(key: &str) -> Option<Arc<dyn ModelProvider>> {
         Llama4Scout17B,
         Llama4Maverick17B,
         Llama3_3_70B,
-        Llama3_2_90B,
-        Llama3_2_11B,
-        Llama3_2_3B,
-        Llama3_2_1B,
-        Llama3_1_405B,
         Llama3_1_70B,
         Llama3_1_8B,
     )
@@ -601,15 +608,17 @@ OPTIONS:
     --models <LIST>         Comma-separated list of model keys to test
 
 VENDORS (model creators, all accessed via AWS Bedrock):
-    anthropic, amazon, mistral, cohere, qwen, google, deepseek, moonshot, meta
+    anthropic, amazon, mistral, qwen, google, deepseek, moonshot, meta
 
 MODELS:
-    Claude:       Claude3_7Sonnet, ClaudeOpus4, ClaudeSonnet4, ClaudeSonnet4_5,
-                  ClaudeHaiku4_5, ClaudeOpus4_5, ClaudeOpus4_1, ClaudeOpus4_6
-    Nova:         NovaMicro, NovaLite, Nova2Lite, NovaPro, NovaPremier, Nova2Sonic
+    Claude:       ClaudeOpus5_6, ClaudeSonnet5_6, ClaudeHaiku5_5, ClaudeFable5_2,
+                  ClaudeFable5_1, ClaudeFable5, ClaudeOpus5_5, ClaudeSonnet5_5,
+                  ClaudeOpus5, ClaudeSonnet5, ClaudeOpus4_8, ClaudeOpus4_7,
+                  ClaudeOpus4_6, ClaudeSonnet4_6, ClaudeOpus4_5, ClaudeHaiku4_5,
+                  ClaudeSonnet4_5, ClaudeOpus4_1
+    Nova:         NovaMicro, NovaLite, Nova2Lite, NovaPro, Nova2Sonic
     Mistral:      MistralLarge3, MagistralSmall, Ministral3B, Ministral8B,
                   Ministral14B, PixtralLarge, VoxtralMini3B, VoxtralSmall24B
-    Cohere:       CohereCommandRPlus
     Qwen:         Qwen3_235B, Qwen3Coder480B, Qwen3_32B, Qwen3Coder30B,
                   Qwen3Next80B, Qwen3VL235B
     Google:       Gemma3_27B, Gemma3_12B, Gemma3_4B
@@ -617,8 +626,7 @@ MODELS:
     Moonshot:     KimiK2Thinking, KimiK2_5
     Llama 4:      Llama4Scout17B, Llama4Maverick17B
     Llama 3.3:    Llama3_3_70B
-    Llama 3.2:    Llama3_2_90B, Llama3_2_11B, Llama3_2_3B, Llama3_2_1B
-    Llama 3.1:    Llama3_1_405B, Llama3_1_70B, Llama3_1_8B
+    Llama 3.1:    Llama3_1_70B, Llama3_1_8B
 
 EXAMPLES:
     # Run all models
@@ -628,7 +636,7 @@ EXAMPLES:
     cargo run --example model_verification -- --vendors anthropic
 
     # Run specific models
-    cargo run --example model_verification -- --models ClaudeSonnet4_5,NovaPro
+    cargo run --example model_verification -- --models ClaudeSonnet5_6,NovaPro
 
     # Combine filters (models matching vendor AND in model list)
     cargo run --example model_verification -- --vendors meta --models Llama3_3_70B

@@ -26,7 +26,7 @@ impl AgentBuilder {
     /// use mixtape_core::mcp::{McpServerConfig, McpTransport};
     ///
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .with_mcp_server(McpServerConfig::new(
     ///         "filesystem",
     ///         McpTransport::stdio("npx")
@@ -49,7 +49,7 @@ impl AgentBuilder {
     ///
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .with_mcp_config_file("~/.claude.json")
     ///     .build()
     ///     .await?;

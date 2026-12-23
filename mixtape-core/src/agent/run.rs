@@ -115,10 +115,17 @@ impl Agent {
                 crate::conversation::ContextLimits::new(self.provider.max_context_tokens());
             let provider = &self.provider;
             let estimate_tokens = |msgs: &[Message]| provider.estimate_message_tokens(msgs);
-            let context_messages = self
-                .conversation_manager
-                .read()
-                .messages_for_context(limits, &estimate_tokens);
+            let context_messages = {
+                let conversation = self.conversation_manager.read();
+                let selected = conversation.messages_for_context(limits, &estimate_tokens);
+                if provider.binds_thinking_to_history()
+                    && selected.len() != conversation.all_messages().len()
+                {
+                    crate::conversation::without_thinking(selected)
+                } else {
+                    selected
+                }
+            };
 
             // Emit model call started event
             let model_call_start = Instant::now();

@@ -107,7 +107,7 @@ impl BedrockChatCompletionsProvider {
             model_name: model.name().into(),
             max_context_tokens: model.max_context_tokens(),
             max_output_tokens: model.max_output_tokens(),
-            max_tokens: model.max_output_tokens().min(4096) as i32,
+            max_tokens: crate::provider::default_max_tokens(model.max_output_tokens()),
             temperature: None,
             top_p: None,
             reasoning_effort: None,
@@ -147,10 +147,7 @@ impl BedrockChatCompletionsProvider {
         let base = bedrock_model_descriptor(&self.base_model_id)
             .map(|model| model.model_id)
             .unwrap_or(&self.base_model_id);
-        let target_base = ["us.", "eu.", "apac.", "au.", "in.", "jp.", "global."]
-            .iter()
-            .find_map(|prefix| target.strip_prefix(prefix))
-            .unwrap_or(&target);
+        let target_base = crate::model::strip_routing_prefix(&target);
         if !target.starts_with("arn:") && target_base != base {
             return Err(invalid("Inference target names a different model"));
         }
@@ -158,6 +155,10 @@ impl BedrockChatCompletionsProvider {
         Ok(self)
     }
 
+    /// Set the maximum number of tokens to generate per request
+    ///
+    /// Thinking counts towards this limit. The default is 32,000, or the model's
+    /// own output limit if that is lower.
     pub fn with_max_tokens(mut self, max_tokens: i32) -> Self {
         self.max_tokens = max_tokens;
         self
@@ -266,7 +267,7 @@ impl BedrockChatCompletionsProvider {
             let base = bedrock_model_descriptor(&self.base_model_id)
                 .map(|model| model.model_id)
                 .unwrap_or(&self.base_model_id);
-            if base != "moonshotai.kimi-k3" || !matches!(effort.as_str(), "low" | "high" | "max") {
+            if !super::openai_controls::efforts(base).contains(&effort.as_str()) {
                 return Err(invalid(
                     "Reasoning effort is not verified for this model/value",
                 ));

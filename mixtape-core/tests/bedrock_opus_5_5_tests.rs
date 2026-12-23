@@ -1,5 +1,5 @@
 //! Opus 5.5 Converse contracts from the AWS model card and Anthropic migration
-//! guide (reviewed 2026-09-25). These tests never dispatch network requests.
+//! guide (reviewed 2026-12-23). These tests never dispatch network requests.
 
 #![cfg(feature = "bedrock")]
 
@@ -160,7 +160,7 @@ fn sampling_parameters_must_be_omitted_including_custom_fields() {
 }
 
 #[test]
-fn both_documented_cache_ttls_are_supported_but_native_schema_is_not() {
+fn both_documented_cache_ttls_and_native_schema_are_supported() {
     for ttl in [BedrockCacheTtl::FiveMinutes, BedrockCacheTtl::OneHour] {
         provider()
             .with_prompt_cache(BedrockPromptCache {
@@ -171,11 +171,11 @@ fn both_documented_cache_ttls_are_supported_but_native_schema_is_not() {
             .validate_configuration()
             .unwrap();
     }
-    assert!(provider()
+    provider()
         .with_output_schema(BedrockJsonSchema {
             name: "summary".into(),
             schema: json!({"type":"object"}),
         })
         .validate_configuration()
-        .is_err());
+        .unwrap();
 }

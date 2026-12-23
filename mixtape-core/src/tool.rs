@@ -351,10 +351,10 @@ pub fn box_tool<T: Tool + 'static>(tool: T) -> Box<dyn DynTool> {
 /// # Example
 ///
 /// ```ignore
-/// use mixtape_core::{Agent, box_tools, ClaudeSonnet4};
+/// use mixtape_core::{Agent, box_tools, ClaudeSonnet5_6};
 ///
 /// let agent = Agent::builder()
-///     .bedrock(ClaudeSonnet4)
+///     .bedrock(ClaudeSonnet5_6)
 ///     .add_tools(box_tools![Calculator, WeatherLookup, FileReader])
 ///     .build()
 ///     .await?;

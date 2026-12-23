@@ -49,12 +49,12 @@ use crate::session::SessionStore;
 /// Create an agent using the builder pattern:
 ///
 /// ```ignore
-/// use mixtape_core::{Agent, ClaudeSonnet4_5, Result};
+/// use mixtape_core::{Agent, ClaudeSonnet5_6, Result};
 ///
 /// #[tokio::main]
 /// async fn main() -> Result<()> {
 ///     let agent = Agent::builder()
-///         .bedrock(ClaudeSonnet4_5)
+///         .bedrock(ClaudeSonnet5_6)
 ///         .with_system_prompt("You are a helpful assistant")
 ///         .build()
 ///         .await?;
@@ -106,7 +106,7 @@ impl Agent {
     ///
     /// # Example
     /// ```ignore
-    /// use mixtape_core::{Agent, ClaudeSonnet4_5, AgentEvent, AgentHook};
+    /// use mixtape_core::{Agent, ClaudeSonnet5_6, AgentEvent, AgentHook};
     ///
     /// struct Logger;
     ///
@@ -117,7 +117,7 @@ impl Agent {
     /// }
     ///
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .build()
     ///     .await?;
     /// let hook_id = agent.add_hook(Logger);

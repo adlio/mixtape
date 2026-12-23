@@ -35,10 +35,10 @@
 //! ## From JSON config file
 //!
 //! ```ignore
-//! use mixtape_core::{Agent, ClaudeSonnet4_5};
+//! use mixtape_core::{Agent, ClaudeSonnet5_6};
 //!
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4_5)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .with_mcp_config_file("~/.claude.json")
 //!     .build()
 //!     .await?;

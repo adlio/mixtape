@@ -7,6 +7,8 @@ use super::define_model;
 
 define_model!(
     /// Kimi K2 Thinking - Reasoning-enhanced model from Moonshot AI
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     KimiK2Thinking {
         display_name: "Kimi K2 Thinking",
         bedrock_id: "moonshot.kimi-k2-thinking",

@@ -16,7 +16,7 @@
 //! let requests = vec![
 //!     BatchRequest {
 //!         custom_id: "request-1".to_string(),
-//!         params: MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//!         params: MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!             .user("Hello!")
 //!             .build(),
 //!     },
@@ -51,7 +51,7 @@ impl BatchRequest {
     ///
     /// let request = BatchRequest::new(
     ///     "request-1",
-    ///     MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    ///     MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     ///         .user("Hello!")
     ///         .build(),
     /// );
@@ -223,7 +223,7 @@ mod tests {
                 "type": "message",
                 "role": "assistant",
                 "content": [],
-                "model": "claude-sonnet-4-20250514",
+                "model": "claude-sonnet-5-6",
                 "stop_reason": "end_turn",
                 "usage": {"input_tokens": 10, "output_tokens": 20}
             }
@@ -247,19 +247,19 @@ mod tests {
 
     #[test]
     fn test_batch_request_new_with_str() {
-        let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+        let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
             .user("Hello!")
             .build();
 
         let request = BatchRequest::new("request-1", params.clone());
 
         assert_eq!(request.custom_id, "request-1");
-        assert_eq!(request.params.model, "claude-sonnet-4-20250514");
+        assert_eq!(request.params.model, "claude-sonnet-5-6");
     }
 
     #[test]
     fn test_batch_request_new_with_string() {
-        let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+        let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
             .user("Hello!")
             .build();
 

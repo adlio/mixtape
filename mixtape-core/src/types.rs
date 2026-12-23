@@ -239,6 +239,9 @@ pub enum ThinkingConfig {
         /// Token budget for thinking (must be >= 1024 and < max_tokens)
         budget_tokens: u32,
     },
+    /// Let the model decide when and how much to think. Required instead of a
+    /// budget from Claude 4.7 onwards.
+    Adaptive,
     /// Disable extended thinking
     Disabled,
 }
@@ -247,6 +250,11 @@ impl ThinkingConfig {
     /// Create enabled thinking config with specified budget
     pub fn enabled(budget_tokens: u32) -> Self {
         Self::Enabled { budget_tokens }
+    }
+
+    /// Create adaptive thinking config
+    pub fn adaptive() -> Self {
+        Self::Adaptive
     }
 
     /// Create disabled thinking config
@@ -812,7 +820,7 @@ mod tests {
             ThinkingConfig::Enabled { budget_tokens } => {
                 assert_eq!(budget_tokens, 2048);
             }
-            ThinkingConfig::Disabled => panic!("Expected Enabled variant"),
+            other => panic!("Expected Enabled variant, got {other:?}"),
         }
     }
 

@@ -8,13 +8,13 @@
 //! ## Quick Start
 //!
 //! ```ignore
-//! use mixtape_core::{Agent, ClaudeSonnet4_5};
+//! use mixtape_core::{Agent, ClaudeSonnet5_6};
 //!
 //! #[tokio::main]
 //! async fn main() -> mixtape_core::Result<()> {
 //!     // Create an agent with Bedrock provider
 //!     let agent = Agent::builder()
-//!         .bedrock(ClaudeSonnet4_5)
+//!         .bedrock(ClaudeSonnet5_6)
 //!         .with_system_prompt("You are a helpful assistant.")
 //!         .build()
 //!         .await?;
@@ -41,18 +41,18 @@
 //! Use the builder pattern to create agents:
 //!
 //! ```ignore
-//! use mixtape_core::{Agent, ClaudeSonnet4_5};
+//! use mixtape_core::{Agent, ClaudeSonnet5_6};
 //!
 //! # async fn example() -> mixtape_core::Result<()> {
 //! // Using AWS Bedrock
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4_5)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .build()
 //!     .await?;
 //!
 //! // Using Anthropic API directly
 //! let agent = Agent::builder()
-//!     .anthropic(ClaudeSonnet4_5, "sk-ant-api-key")
+//!     .anthropic(ClaudeSonnet5_6, "sk-ant-api-key")
 //!     .build()
 //!     .await?;
 //! # Ok(())
@@ -91,18 +91,18 @@
 //! Add tools to an agent with `add_tool()` or `add_tools()`:
 //!
 //! ```ignore
-//! use mixtape_core::{Agent, box_tools, ClaudeSonnet4};
+//! use mixtape_core::{Agent, box_tools, ClaudeSonnet5_6};
 //!
 //! // Single tool
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .add_tool(Calculator)
 //!     .build()
 //!     .await?;
 //!
 //! // Multiple heterogeneous tools with the box_tools! macro
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .add_tools(box_tools![Calculator, WeatherLookup, FileReader])
 //!     .build()
 //!     .await?;
@@ -111,7 +111,7 @@
 //! use mixtape_tools::sqlite;
 //!
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .add_tools(sqlite::read_only_tools())
 //!     .build()
 //!     .await?;
@@ -185,13 +185,12 @@ pub use provider::{BedrockChatCompletionsProvider, BedrockProvider, BedrockRespo
 
 // Anthropic Claude
 pub use models::{
-    Claude3_7Sonnet, ClaudeHaiku4_5, ClaudeOpus4, ClaudeOpus4_1, ClaudeOpus4_5, ClaudeOpus4_6,
-    ClaudeSonnet4, ClaudeSonnet4_5, ClaudeSonnet4_6,
+    ClaudeFable5, ClaudeFable5_1, ClaudeFable5_2, ClaudeHaiku4_5, ClaudeHaiku5_5, ClaudeOpus4_5,
+    ClaudeOpus4_6, ClaudeOpus4_7, ClaudeOpus4_8, ClaudeOpus5, ClaudeOpus5_5, ClaudeOpus5_6,
+    ClaudeSonnet4_6, ClaudeSonnet5, ClaudeSonnet5_5, ClaudeSonnet5_6,
 };
 // Amazon Nova
-pub use models::{Nova2Lite, Nova2Sonic, NovaLite, NovaMicro, NovaPremier, NovaPro};
-// Cohere
-pub use models::CohereCommandRPlus;
+pub use models::{Nova2Lite, Nova2Sonic, NovaLite, NovaMicro, NovaPro};
 // DeepSeek
 pub use models::{DeepSeekR1, DeepSeekV3_1, DeepSeekV3_2};
 // Z.AI GLM
@@ -199,10 +198,7 @@ pub use models::{GLM4_7Flash, GLM4_7};
 // Google
 pub use models::{Gemma3_12B, Gemma3_27B, Gemma3_4B};
 // Meta Llama
-pub use models::{
-    Llama3_1_405B, Llama3_1_70B, Llama3_1_8B, Llama3_2_11B, Llama3_2_1B, Llama3_2_3B, Llama3_2_90B,
-    Llama3_3_70B, Llama4Maverick17B, Llama4Scout17B,
-};
+pub use models::{Llama3_1_70B, Llama3_1_8B, Llama3_3_70B, Llama4Maverick17B, Llama4Scout17B};
 // MiniMax
 pub use models::MiniMaxM2_1;
 // Mistral
@@ -215,6 +211,13 @@ pub use models::{KimiK2Thinking, KimiK2_5};
 // Alibaba Qwen
 pub use models::{
     Qwen3Coder30B, Qwen3Coder480B, Qwen3CoderNext, Qwen3Next80B, Qwen3VL235B, Qwen3_235B, Qwen3_32B,
+};
+// Models that a provider has retired. Using one gives a deprecation warning.
+#[allow(deprecated)]
+pub use models::{
+    Claude3_7Sonnet, ClaudeOpus4, ClaudeOpus4_1, ClaudeSonnet4, ClaudeSonnet4_5,
+    CohereCommandRPlus, Llama3_1_405B, Llama3_2_11B, Llama3_2_1B, Llama3_2_3B, Llama3_2_90B,
+    NovaPremier,
 };
 
 pub use tokenizer::CharacterTokenizer;

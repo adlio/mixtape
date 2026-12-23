@@ -7,7 +7,7 @@ Session storage and REPL utilities for mixtape agents.
 Store conversations in SQLite so they survive restarts:
 
 ```rust
-use mixtape_core::{Agent, ClaudeSonnet4_5};
+use mixtape_core::{Agent, ClaudeSonnet5_6};
 use mixtape_cli::SqliteStore;
 
 #[tokio::main]
@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = SqliteStore::default_location()?;  // .mixtape/sessions.db
 
     let agent = Agent::builder()
-        .bedrock(ClaudeSonnet4_5)
+        .bedrock(ClaudeSonnet5_6)
         .with_session_store(store)
         .build()
         .await?;
@@ -40,13 +40,13 @@ Parent directories are created automatically.
 Run a full-featured CLI for your agent:
 
 ```rust
-use mixtape_core::{Agent, ClaudeSonnet4_5};
+use mixtape_core::{Agent, ClaudeSonnet5_6};
 use mixtape_cli::run_cli;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let agent = Agent::builder()
-        .bedrock(ClaudeSonnet4_5)
+        .bedrock(ClaudeSonnet5_6)
         .build()
         .await?;
 
@@ -69,7 +69,7 @@ The REPL provides:
 For agents that need user confirmation before running tools, use `.interactive()` with a grant store:
 
 ```rust
-use mixtape_core::{Agent, ClaudeSonnet4_5, MemoryGrantStore};
+use mixtape_core::{Agent, ClaudeSonnet5_6, MemoryGrantStore};
 use mixtape_cli::run_cli;
 
 #[tokio::main]
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     store.grant_tool("read_file").await?;  // Trust entire tool
 
     let agent = Agent::builder()
-        .bedrock(ClaudeSonnet4_5)
+        .bedrock(ClaudeSonnet5_6)
         .interactive()  // Enable permission prompting
         .with_grant_store(store)
         .build()

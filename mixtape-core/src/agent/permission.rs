@@ -16,7 +16,7 @@
 //!
 //! // Interactive mode: prompts user for tools without grants
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4_5)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .interactive()  // Enable permission prompts
 //!     .build()
 //!     .await?;
@@ -35,7 +35,7 @@
 //! store.grant_tool("read_file").await?;
 //!
 //! let agent = Agent::builder()
-//!     .bedrock(ClaudeSonnet4_5)
+//!     .bedrock(ClaudeSonnet5_6)
 //!     .with_grant_store(store)
 //!     .build()
 //!     .await?;
@@ -141,7 +141,7 @@ impl AgentBuilder {
     /// use mixtape_core::{Agent, FileGrantStore};
     ///
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .with_grant_store(FileGrantStore::new("./grants.json"))
     ///     .build()
     ///     .await?;
@@ -178,7 +178,7 @@ impl AgentBuilder {
     ///
     /// // Interactive mode: prompts user for tools without grants
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .interactive()
     ///     .build()
     ///     .await?;
@@ -191,7 +191,7 @@ impl AgentBuilder {
     ///
     /// // Pre-approved tools run immediately, others prompt user
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .interactive()
     ///     .with_grant_store(FileGrantStore::new("./grants.json"))
     ///     .build()

@@ -1248,7 +1248,7 @@ mod wiremock_tests {
             "type": "message",
             "role": "assistant",
             "content": [{"type": "text", "text": "Hello!"}],
-            "model": "claude-sonnet-4-20250514",
+            "model": "claude-sonnet-5-6",
             "stop_reason": "end_turn",
             "stop_sequence": null,
             "usage": {"input_tokens": 10, "output_tokens": 5}
@@ -1291,7 +1291,7 @@ mod wiremock_tests {
         let response = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1308,6 +1308,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await
@@ -1342,7 +1343,7 @@ mod wiremock_tests {
         let response = client
             .messages()
             .create_with_metadata(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1359,6 +1360,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await
@@ -1397,7 +1399,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1414,6 +1416,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1446,7 +1449,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1463,6 +1466,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1508,7 +1512,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1525,6 +1529,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1568,7 +1573,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1585,6 +1590,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1622,7 +1628,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1639,6 +1645,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1676,7 +1683,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1693,6 +1700,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1721,7 +1729,7 @@ mod wiremock_tests {
         let response = client
             .messages()
             .count_tokens(CountTokensParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hello world".to_string()),
@@ -1773,7 +1781,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1790,6 +1798,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1833,7 +1842,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1850,6 +1859,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1879,7 +1889,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1896,6 +1906,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1932,7 +1943,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -1949,6 +1960,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;
@@ -1983,7 +1995,7 @@ mod wiremock_tests {
         let result = client
             .messages()
             .create(MessageCreateParams {
-                model: "claude-sonnet-4-20250514".to_string(),
+                model: "claude-sonnet-5-6".to_string(),
                 messages: vec![MessageParam {
                     role: Role::User,
                     content: MessageContent::Text("Hi".to_string()),
@@ -2000,6 +2012,7 @@ mod wiremock_tests {
                 metadata: None,
                 service_tier: None,
                 thinking: None,
+                output_config: None,
                 betas: None,
             })
             .await;

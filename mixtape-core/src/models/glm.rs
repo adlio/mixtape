@@ -4,6 +4,8 @@ use super::define_model;
 
 define_model!(
     /// GLM 4.7 - 358B MoE frontier coding model with 131K output window
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     GLM4_7 {
         display_name: "GLM 4.7",
         bedrock_id: "zai.glm-4.7",
@@ -14,6 +16,8 @@ define_model!(
 
 define_model!(
     /// GLM 4.7 Flash - 31B lightweight coding model
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     GLM4_7Flash {
         display_name: "GLM 4.7 Flash",
         bedrock_id: "zai.glm-4.7-flash",

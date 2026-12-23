@@ -126,7 +126,7 @@ When the model requests multiple tools, they run concurrently:
 
 ```rust
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_max_concurrent_tools(10)
     .build()
     .await?;
@@ -138,7 +138,7 @@ The agent maintains conversation history in memory:
 
 ```rust
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .build()
     .await?;
 
@@ -169,7 +169,7 @@ use mixtape_cli::SqliteStore;
 
 let store = SqliteStore::default_location()?;
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_session_store(store)
     .build()
     .await?;
@@ -197,7 +197,7 @@ Load context from files into the system prompt at runtime:
 
 ```rust
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_system_prompt("You are a helpful assistant.")
     .add_optional_context_file("AGENTS.md")           // Optional - skipped if missing
     .add_context_file("~/.config/myagent/rules.md")   // Required - errors if missing
@@ -236,7 +236,7 @@ Connect to [Model Context Protocol](https://modelcontextprotocol.io/) servers (r
 use mixtape_core::mcp::{McpServerConfig, McpTransport};
 
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_mcp_server(McpServerConfig::new(
         "filesystem",
         McpTransport::stdio("npx")
@@ -254,7 +254,7 @@ Load from Claude Desktop/Code config files:
 
 ```rust
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_mcp_config_file("~/.claude.json")
     .build()
     .await?;
@@ -293,7 +293,7 @@ let store = MemoryGrantStore::new();
 store.grant_tool("read_file").await?;  // Trust entire tool
 
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .with_grant_store(store)
     .build()
     .await?;
@@ -313,7 +313,7 @@ for tool in read_only_filesystem_tools() {
 }
 
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .add_tools(read_only_filesystem_tools())
     .with_grant_store(store)
     .build()
@@ -329,14 +329,28 @@ Mixtape supports models through AWS Bedrock or Anthropic's API:
 
 ```rust
 // AWS Bedrock (requires "bedrock" feature)
-Agent::builder().bedrock(ClaudeSonnet4_5).build().await?;
+Agent::builder().bedrock(ClaudeSonnet5_6).build().await?;
 Agent::builder().bedrock(NovaPro).build().await?;
 
 // Anthropic API (requires "anthropic" feature)
-Agent::builder().anthropic(ClaudeSonnet4_5, api_key).build().await?;
+Agent::builder().anthropic(ClaudeSonnet5_6, api_key).build().await?;
 ```
 
-Bedrock supports Claude, Nova, Mistral, Llama, Cohere, DeepSeek, Qwen, Gemma, Kimi, and others.
+Bedrock supports Claude, Nova, Mistral, Llama, DeepSeek, Qwen, Gemma, Kimi, and others.
+`BEDROCK_MODEL_CATALOG` lists current model IDs and limits, including GPT and Grok.
+
+Claude 5 models think by default, and that thinking counts towards `max_tokens`. The
+default is 32,000, or the model's own limit if that is lower. For long coding tasks, raise
+it and choose how hard the model works:
+
+```rust
+let provider = AnthropicProvider::from_env(ClaudeOpus5_6)?
+    .with_max_tokens(64_000)
+    .with_thinking_effort("high"); // low, medium, high, xhigh or max
+```
+
+Models that a provider has retired stay in the crate but give a deprecation warning that
+names the date or a replacement.
 
 ## Examples
 

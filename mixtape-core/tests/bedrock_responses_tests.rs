@@ -92,3 +92,31 @@ fn invalid_limits_and_zero_attempts_are_rejected() {
         .validate_configuration()
         .is_err());
 }
+
+#[test]
+fn newer_models_accept_only_the_efforts_on_their_cards() {
+    for (id, effort, accepted) in [
+        ("openai.gpt-6-sol", Some("none"), true),
+        ("openai.gpt-6-luna", Some("max"), true),
+        ("moonshotai.kimi-k3.1", Some("xhigh"), true),
+        ("moonshotai.kimi-k3.1", Some("minimal"), false),
+        // These cards name no effort levels.
+        ("openai.gpt-6.2-sol", None, true),
+        ("openai.gpt-6.2-astra", Some("high"), false),
+        ("openai.gpt-6.1-sol", Some("high"), false),
+        ("openai.gpt-6.1-terra", None, true),
+    ] {
+        let mut provider = BedrockResponsesProvider::from_sdk_config(&config(), model(id))
+            .unwrap()
+            .with_inference_target(format!("us.{id}"))
+            .unwrap();
+        if let Some(effort) = effort {
+            provider = provider.with_reasoning_effort(effort);
+        }
+        assert_eq!(
+            provider.validate_configuration().is_ok(),
+            accepted,
+            "{id} {effort:?}"
+        );
+    }
+}

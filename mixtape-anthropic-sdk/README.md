@@ -13,7 +13,7 @@ use mixtape_anthropic_sdk::{Anthropic, MessageCreateParams};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Anthropic::from_env()?;  // Uses ANTHROPIC_API_KEY
 
-    let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
         .user("Hello, Claude!")
         .build();
 
@@ -49,7 +49,7 @@ let tool = Tool {
     tool_type: None,
 };
 
-let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     .user("What's the weather in Tokyo?")
     .tools(vec![tool])
     .tool_choice(ToolChoice::auto())
@@ -69,11 +69,14 @@ for block in &response.content {
 For complex reasoning:
 
 ```rust
-let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 16000)
+let params = MessageCreateParams::builder("claude-sonnet-5-6", 16000)
     .user("Solve this problem...")
-    .thinking(4096)  // Budget for thinking
+    .thinking_config(ThinkingConfig::adaptive())
+    .effort("high")  // low, medium, high, xhigh or max
     .build();
 ```
+
+Claude 4.5 and earlier models take a token budget instead: `.thinking(4096)`.
 
 ## Rate Limits
 

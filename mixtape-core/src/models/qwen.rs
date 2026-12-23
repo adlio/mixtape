@@ -14,6 +14,8 @@ define_model!(
 
 define_model!(
     /// Qwen3 Coder 480B - Large coding-focused MoE model
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     Qwen3Coder480B {
         display_name: "Qwen3 Coder 480B",
         bedrock_id: "qwen.qwen3-coder-480b-a35b-v1:0",
@@ -34,6 +36,8 @@ define_model!(
 
 define_model!(
     /// Qwen3 Coder 30B - Compact coding-focused MoE model
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     Qwen3Coder30B {
         display_name: "Qwen3 Coder 30B",
         bedrock_id: "qwen.qwen3-coder-30b-a3b-v1:0",

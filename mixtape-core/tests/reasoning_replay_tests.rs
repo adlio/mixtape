@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use mixtape_core::conversation::SimpleConversationManager;
 use mixtape_core::{
     Agent, ContentBlock, Message, ModelProvider, ModelResponse, ProviderError, StopReason, Tool,
     ToolDefinition, ToolError, ToolResult, ToolUseBlock,
@@ -32,6 +33,7 @@ impl Tool for EvidenceTool {
 #[derive(Clone)]
 struct ReplayProvider {
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    binds_thinking: bool,
 }
 
 #[async_trait::async_trait]
@@ -44,6 +46,9 @@ impl ModelProvider for ReplayProvider {
     }
     fn max_output_tokens(&self) -> usize {
         4096
+    }
+    fn binds_thinking_to_history(&self) -> bool {
+        self.binds_thinking
     }
 
     async fn generate(
@@ -89,6 +94,7 @@ async fn reasoning_and_tool_results_survive_the_real_agent_loop() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let provider = ReplayProvider {
         requests: requests.clone(),
+        binds_thinking: true,
     };
     let agent = Agent::builder()
         .provider(provider)
@@ -117,6 +123,41 @@ async fn reasoning_and_tool_results_survive_the_real_agent_loop() {
     assert!(
         matches!(&requests[1][2].content[0], ContentBlock::ToolResult(result) if result.tool_use_id == "tool-1")
     );
+}
+
+/// Shortening history invalidates later thinking on models that check it, and
+/// must leave every other block, and every other model, alone.
+#[tokio::test]
+async fn shortened_history_drops_thinking_only_for_models_that_check_it() {
+    for binds_thinking in [true, false] {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let agent = Agent::builder()
+            .provider(ReplayProvider {
+                requests: requests.clone(),
+                binds_thinking,
+            })
+            .add_trusted_tool(EvidenceTool)
+            .with_conversation_manager(SimpleConversationManager::new(2))
+            .build()
+            .await
+            .unwrap();
+        agent.run("Get the synthetic count.").await.unwrap();
+        let requests = requests.lock().unwrap();
+        // Three messages exist; the manager keeps the tool call and its result.
+        assert_eq!(requests[1].len(), 2);
+        let replay = &requests[1][0].content;
+        let thinking = replay
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. }
+                )
+            })
+            .count();
+        assert_eq!(thinking, if binds_thinking { 0 } else { 2 });
+        assert_eq!(replay.len() - thinking, 2);
+    }
 }
 
 struct TruncatedProvider;

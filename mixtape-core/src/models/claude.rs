@@ -5,7 +5,7 @@
 //! - <https://platform.claude.com/docs/en/about-claude/model-deprecations>
 //! - <https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle-legacy.html>
 //!
-//! Claude Mythos is left out because it is limited to approved organizations.
+//! Claude Mythos is limited to organizations that Anthropic has verified.
 
 use super::define_model;
 use crate::model::InferenceProfile;
@@ -94,6 +94,55 @@ define_model!(
         output_tokens: 128_000,
         anthropic_id: "claude-fable-5",
         default_inference_profile: InferenceProfile::Global
+    }
+);
+
+define_model!(
+    /// Claude Mythos 5.2 - Fable 5.2 for verified organizations
+    ///
+    /// Only for organizations verified through Anthropic's programs, such as the
+    /// Cyber Verification Program. Thinking is always on. Both providers require
+    /// data retention, which on Bedrock means the `aws_review` or
+    /// `provider_data_share` mode.
+    ClaudeMythos5_2 {
+        display_name: "Claude Mythos 5.2",
+        bedrock_id: "anthropic.claude-mythos-5-2",
+        context_tokens: 1_000_000,
+        output_tokens: 128_000,
+        anthropic_id: "claude-mythos-5-2",
+        default_inference_profile: InferenceProfile::Global
+    }
+);
+
+define_model!(
+    /// Claude Mythos 5.1 - Fable 5.1 for verified organizations
+    ///
+    /// Only for organizations verified through Anthropic's programs, such as the
+    /// Cyber Verification Program. Thinking is always on. Bedrock needs the
+    /// `aws_review` or `provider_data_share` data retention mode.
+    ClaudeMythos5_1 {
+        display_name: "Claude Mythos 5.1",
+        bedrock_id: "anthropic.claude-mythos-5-1",
+        context_tokens: 1_000_000,
+        output_tokens: 128_000,
+        anthropic_id: "claude-mythos-5-1",
+        default_inference_profile: InferenceProfile::Global
+    }
+);
+
+define_model!(
+    /// Claude Mythos 5 - Fable 5 for verified organizations
+    ///
+    /// Only for organizations verified through Anthropic's programs, such as the
+    /// Cyber Verification Program. Thinking is always on.
+    ///
+    /// Anthropic API only. Bedrock offers this version just through the Messages
+    /// API on its Mantle endpoint, which `BedrockProvider` does not use.
+    ClaudeMythos5 {
+        display_name: "Claude Mythos 5",
+        context_tokens: 1_000_000,
+        output_tokens: 128_000,
+        anthropic_id: "claude-mythos-5"
     }
 );
 

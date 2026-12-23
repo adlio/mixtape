@@ -337,7 +337,9 @@ Agent::builder().anthropic(ClaudeSonnet5_6, api_key).build().await?;
 ```
 
 Bedrock supports Claude, Nova, Mistral, Llama, DeepSeek, Qwen, Gemma, Kimi, and others.
-`BEDROCK_MODEL_CATALOG` lists current model IDs and limits, including GPT and Grok.
+`BEDROCK_MODEL_CATALOG` lists current model IDs and limits, including GPT and Grok. Gemma 4
+and Kimi K3 need `BedrockChatCompletionsProvider`. Gemma 4 runs on Bedrock's Mantle endpoint,
+which needs the `bedrock-mantle:CreateInference` permission.
 
 Claude 5 models think by default, and that thinking counts towards `max_tokens`. The
 default is 32,000, or the model's own limit if that is lower. For long coding tasks, raise

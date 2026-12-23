@@ -16,7 +16,7 @@ use super::chat_completions::transport::{
 use super::telemetry::InvocationGuard;
 use super::{BedrockInvocation, BedrockJsonSchema, BedrockToolChoice, InvocationOutcome};
 use crate::model::{BedrockModel, InferenceProfile, ModelResponse, RuntimeBedrockModel};
-use crate::models::bedrock_model_descriptor;
+use crate::models::{bedrock_model_descriptor, BedrockEndpoint};
 use crate::provider::retry::{retry_with_backoff, RetryCallback, RetryConfig, RetryInfo};
 use crate::provider::{ModelProvider, ProviderError, StreamEvent};
 use crate::types::{Message, StopReason, ToolDefinition};
@@ -67,7 +67,11 @@ impl BedrockResponsesProvider {
         model: impl BedrockModel,
     ) -> Result<Self, ProviderError> {
         Self::with_transport(
-            Arc::new(SignedClient::from_config(config, OpenAiApi::Responses)?),
+            Arc::new(SignedClient::from_config(
+                config,
+                OpenAiApi::Responses,
+                BedrockEndpoint::Runtime,
+            )?),
             model,
         )
     }
@@ -214,7 +218,8 @@ impl BedrockResponsesProvider {
         let model_id = self.model_id();
         if !matches!(
             model_id,
-            "openai.gpt-6.2-astra"
+            "openai.gpt-6.3-astra"
+                | "openai.gpt-6.2-astra"
                 | "openai.gpt-6.2-sol"
                 | "openai.gpt-6.1-sol"
                 | "openai.gpt-6.1-terra"
@@ -224,6 +229,12 @@ impl BedrockResponsesProvider {
                 | "openai.gpt-5.6-sol"
                 | "openai.gpt-5.6-terra"
                 | "openai.gpt-5.6-luna"
+                | "openai.gpt-6.2-cyber"
+                | "openai.gpt-6-cyber"
+                | "openai.gpt-5.6-cyber"
+                | "openai.gpt-daybreak-blue-6-sol"
+                | "openai.gpt-daybreak-blue-6-luna"
+                | "openai.gpt-daybreak-blue-5.6-sol"
                 | "moonshotai.kimi-k3"
                 | "moonshotai.kimi-k3.1"
         ) {

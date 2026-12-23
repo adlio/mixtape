@@ -1,7 +1,8 @@
-//! Shared transport for the two Bedrock Runtime OpenAI-compatible APIs.
+//! Shared transport for the two OpenAI-compatible APIs on Bedrock.
 //! No vendor endpoints, API-key storage, redirects, or stream reconnection.
 
 use super::{invalid, protocol};
+use crate::models::BedrockEndpoint;
 use crate::provider::ProviderError;
 use aws_credential_types::{
     provider::{ProvideCredentials, SharedCredentialsProvider},
@@ -34,6 +35,24 @@ impl OpenAiApi {
     }
 }
 
+impl BedrockEndpoint {
+    /// Service name in the SigV4 credential scope. Mantle is a separate AWS
+    /// service and rejects requests that are signed for `bedrock`.
+    fn signing_name(self) -> &'static str {
+        match self {
+            Self::Runtime => "bedrock",
+            Self::Mantle => "bedrock-mantle",
+        }
+    }
+
+    fn host(self, region: &str) -> String {
+        match self {
+            Self::Runtime => format!("bedrock-runtime.{region}.amazonaws.com"),
+            Self::Mantle => format!("bedrock-mantle.{region}.api.aws"),
+        }
+    }
+}
+
 pub(in crate::provider::bedrock) struct HttpResponse {
     pub status: u16,
     pub request_id: Option<String>,
@@ -54,12 +73,14 @@ pub(in crate::provider::bedrock) struct SignedClient {
     region: String,
     credentials: SharedCredentialsProvider,
     api: OpenAiApi,
+    endpoint: BedrockEndpoint,
 }
 
 impl SignedClient {
     pub fn from_config(
         config: &aws_config::SdkConfig,
         api: OpenAiApi,
+        endpoint: BedrockEndpoint,
     ) -> Result<Self, ProviderError> {
         if config.endpoint_url().is_some() {
             return Err(invalid(
@@ -71,7 +92,7 @@ impl SignedClient {
             .ok_or_else(|| invalid("An explicit AWS Region is required"))?
             .as_ref()
             .to_owned();
-        endpoint(&region, api)?;
+        request_url(endpoint, &region, api)?;
         let credentials = config
             .credentials_provider()
             .ok_or_else(|| invalid("An AWS credentials provider is required"))?;
@@ -88,12 +109,17 @@ impl SignedClient {
             region,
             credentials,
             api,
+            endpoint,
         })
     }
 }
 
 /// Other partitions require a documented endpoint contract, not a guessed suffix.
-fn endpoint(region: &str, api: OpenAiApi) -> Result<String, ProviderError> {
+fn request_url(
+    endpoint: BedrockEndpoint,
+    region: &str,
+    api: OpenAiApi,
+) -> Result<String, ProviderError> {
     let parts: Vec<_> = region.split('-').collect();
     if parts.len() != 3
         || !matches!(
@@ -110,13 +136,16 @@ fn endpoint(region: &str, api: OpenAiApi) -> Result<String, ProviderError> {
         ));
     }
     Ok(format!(
-        "https://bedrock-runtime.{region}.amazonaws.com/openai/v1/{}",
+        "https://{}/openai/v1/{}",
+        endpoint.host(region),
         api.path()
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn signed_request(
     client: &Client,
+    endpoint: BedrockEndpoint,
     region: &str,
     api: OpenAiApi,
     credentials: Credentials,
@@ -124,7 +153,7 @@ fn signed_request(
     streaming: bool,
     now: SystemTime,
 ) -> Result<Request, ProviderError> {
-    let url = endpoint(region, api)?;
+    let url = request_url(endpoint, region, api)?;
     let accept = if streaming {
         "text/event-stream"
     } else {
@@ -135,7 +164,7 @@ fn signed_request(
     let params = v4::SigningParams::builder()
         .identity(&identity)
         .region(region)
-        .name("bedrock")
+        .name(endpoint.signing_name())
         .time(now)
         .settings(SigningSettings::default())
         .build()
@@ -189,6 +218,7 @@ impl RuntimeClient for SignedClient {
         })?;
         let request = signed_request(
             &self.http,
+            self.endpoint,
             &self.region,
             self.api,
             credentials,
@@ -229,7 +259,7 @@ impl RuntimeClient for SignedClient {
 }
 
 pub(in crate::provider::bedrock) fn status_error(status: u16) -> Option<ProviderError> {
-    let message = format!("Bedrock Runtime returned HTTP {status}");
+    let message = format!("Bedrock returned HTTP {status}");
     match status {
         200 => None,
         401 | 403 => Some(ProviderError::Authentication(message)),
@@ -261,7 +291,26 @@ mod tests {
 
     #[test]
     fn signs_the_exact_bedrock_body_and_marks_credentials_sensitive() {
-        for api in [OpenAiApi::ChatCompletions, OpenAiApi::Responses] {
+        for (endpoint, api, base, scope) in [
+            (
+                BedrockEndpoint::Runtime,
+                OpenAiApi::ChatCompletions,
+                "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                "/us-west-2/bedrock/aws4_request",
+            ),
+            (
+                BedrockEndpoint::Runtime,
+                OpenAiApi::Responses,
+                "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                "/us-west-2/bedrock/aws4_request",
+            ),
+            (
+                BedrockEndpoint::Mantle,
+                OpenAiApi::ChatCompletions,
+                "https://bedrock-mantle.us-west-2.api.aws/openai/v1",
+                "/us-west-2/bedrock-mantle/aws4_request",
+            ),
+        ] {
             let credentials = Credentials::new(
                 "fixture-key",
                 "fixture-secret",
@@ -272,6 +321,7 @@ mod tests {
             let payload = br#"{"model":"us.moonshotai.kimi-k3","store":false}"#.to_vec();
             let request = signed_request(
                 &Client::new(),
+                endpoint,
                 "us-west-2",
                 api,
                 credentials,
@@ -280,21 +330,12 @@ mod tests {
                 SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             )
             .unwrap();
-            assert_eq!(
-                request.url().as_str(),
-                format!(
-                    "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1/{}",
-                    api.path()
-                )
-            );
+            assert_eq!(request.url().as_str(), format!("{base}/{}", api.path()));
             assert_eq!(request.method(), "POST");
             assert_eq!(request.body().unwrap().as_bytes().unwrap(), payload);
             let authorization = &request.headers()["authorization"];
             assert!(authorization.is_sensitive());
-            assert!(authorization
-                .to_str()
-                .unwrap()
-                .contains("/us-west-2/bedrock/aws4_request"));
+            assert!(authorization.to_str().unwrap().contains(scope));
             assert!(request.headers()["x-amz-security-token"].is_sensitive());
             assert_eq!(request.headers()["accept"], "text/event-stream");
             let debug = format!("{request:?}");
@@ -305,7 +346,11 @@ mod tests {
 
     #[test]
     fn endpoint_cannot_escape_bedrock_or_guess_another_partition() {
-        for api in [OpenAiApi::ChatCompletions, OpenAiApi::Responses] {
+        for (endpoint, api) in [
+            (BedrockEndpoint::Runtime, OpenAiApi::ChatCompletions),
+            (BedrockEndpoint::Runtime, OpenAiApi::Responses),
+            (BedrockEndpoint::Mantle, OpenAiApi::ChatCompletions),
+        ] {
             for region in [
                 "",
                 "https://example.invalid",
@@ -315,9 +360,9 @@ mod tests {
                 "cn-north-1",
                 "us-west-2?x=y",
             ] {
-                assert!(endpoint(region, api).is_err(), "{region}");
+                assert!(request_url(endpoint, region, api).is_err(), "{region}");
             }
-            assert!(endpoint("us-east-1", api).is_ok());
+            assert!(request_url(endpoint, "us-east-1", api).is_ok());
         }
     }
 }

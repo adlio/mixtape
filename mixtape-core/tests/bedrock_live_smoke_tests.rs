@@ -531,7 +531,10 @@ mod contracts {
             .expect("Select one mapped model explicitly with MIXTAPE_SMOKE_MODEL");
         let descriptor = mixtape_core::models::bedrock_model_descriptor(&id)
             .filter(|model| {
-                model.model_id == id && !id.contains("fable") && id != RETIRED_SONNET_MODEL
+                model.model_id == id
+                    && !id.contains("fable")
+                    && !id.contains("mythos")
+                    && id != RETIRED_SONNET_MODEL
             })
             .expect(
                 "Use a mapped, non-preview model; legacy Sonnet 4 is retired from this test matrix",

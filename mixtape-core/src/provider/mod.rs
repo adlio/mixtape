@@ -131,7 +131,7 @@ pub trait ModelProvider: Send + Sync {
 
     /// Whether the model rejects thinking blocks once earlier history changes
     ///
-    /// Claude 5.5 and later, and Fable 5.1 and later, sign each thinking block
+    /// Claude 5.5 and later, and Fable and Mythos 5.1 and later, sign each thinking block
     /// against everything before it. When a conversation manager drops older
     /// messages, the agent removes thinking from the ones it keeps for these
     /// models, because replaying it can fail the request.
@@ -214,6 +214,8 @@ pub(crate) fn claude_binds_thinking(model_id: &str) -> bool {
         model_id.strip_prefix("anthropic.").unwrap_or(model_id),
         "claude-fable-5-2"
             | "claude-fable-5-1"
+            | "claude-mythos-5-2"
+            | "claude-mythos-5-1"
             | "claude-opus-5-6"
             | "claude-opus-5-5"
             | "claude-sonnet-5-6"

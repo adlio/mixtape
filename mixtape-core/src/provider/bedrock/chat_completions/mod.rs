@@ -1,12 +1,15 @@
-//! Bedrock Runtime Chat Completions provider.
+//! Bedrock Chat Completions provider.
 //!
 //! Uses AWS SigV4 on `/openai/v1/chat/completions`, not a public vendor API.
+//! Requests go to Bedrock Runtime, except for the models that the catalog lists
+//! on [`BedrockEndpoint::Mantle`], which Runtime does not serve.
 //! Intended first for Kimi's `reasoning_content` tool conversations. Signed and
 //! opaque reasoning formats require their own API adapter and are rejected.
 //!
 //! References:
 //! - <https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html>
 //! - <https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-moonshot-ai-kimi-k3.html>
+//! - <https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-google-gemma-4-31b.html>
 
 mod cache;
 mod conversion;
@@ -19,7 +22,7 @@ pub(super) mod transport;
 use super::telemetry::InvocationGuard;
 use super::{BedrockInvocation, BedrockJsonSchema, BedrockToolChoice, InvocationOutcome};
 use crate::model::{BedrockModel, InferenceProfile, ModelResponse, RuntimeBedrockModel};
-use crate::models::bedrock_model_descriptor;
+use crate::models::{bedrock_model_descriptor, BedrockEndpoint};
 use crate::provider::retry::{retry_with_backoff, RetryCallback, RetryConfig, RetryInfo};
 use crate::provider::{ModelProvider, ProviderError, StreamEvent};
 use crate::types::{Message, StopReason, ToolDefinition};
@@ -73,16 +76,20 @@ impl BedrockChatCompletionsProvider {
     }
 
     /// Reuse a caller's Region and credential provider. Custom endpoint overrides
-    /// are rejected: this adapter sends credentials only to Bedrock Runtime.
+    /// are rejected: this adapter sends credentials only to the Bedrock endpoint
+    /// that the catalog lists for the model, Runtime or Mantle.
     /// HTTP requests have a 10-second connect timeout and 300-second total timeout.
     pub fn from_sdk_config(
         config: &aws_config::SdkConfig,
         model: impl BedrockModel,
     ) -> Result<Self, ProviderError> {
+        let endpoint = bedrock_model_descriptor(model.bedrock_id())
+            .map_or(BedrockEndpoint::Runtime, |model| model.endpoint);
         Self::with_transport(
             Arc::new(SignedClient::from_config(
                 config,
                 OpenAiApi::ChatCompletions,
+                endpoint,
             )?),
             model,
         )
@@ -172,8 +179,8 @@ impl BedrockChatCompletionsProvider {
         self
     }
 
-    /// Kimi K3's documented effort values: low, high, or max. Omission preserves
-    /// the model default. This is not Claude's adaptive/manual thinking contract.
+    /// Set one of the effort values AWS documents for the model, such as `high`.
+    /// Validation rejects any other value. Omission preserves the model default. This is not Claude's adaptive/manual thinking contract.
     pub fn with_reasoning_effort(mut self, effort: impl Into<String>) -> Self {
         self.reasoning_effort = Some(effort.into());
         self
@@ -256,6 +263,11 @@ impl BedrockChatCompletionsProvider {
         if let Some(model) = bedrock_model_descriptor(&self.base_model_id) {
             if model.model_id.starts_with("anthropic.") {
                 return Err(invalid("Claude requires Bedrock Converse or Messages; Chat Completions is not supported"));
+            }
+            if model.endpoint == BedrockEndpoint::Mantle && self.target != model.model_id {
+                return Err(invalid(
+                    "Bedrock Mantle serves this model in-Region only; inference profiles are not supported",
+                ));
             }
             if model.requires_inference_profile && self.target == model.model_id {
                 return Err(invalid(

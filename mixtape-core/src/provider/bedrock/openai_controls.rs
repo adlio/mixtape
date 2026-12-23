@@ -9,18 +9,27 @@ fn invalid(message: &str) -> ProviderError {
     ProviderError::Configuration(message.into())
 }
 
-/// Reasoning effort values documented on a model's AWS card. A model whose card
-/// lists none gets none, so callers reject the setting instead of guessing.
+const UP_TO_HIGH: &[&str] = &["low", "medium", "high"];
+
+/// Reasoning effort values AWS documents for a model. A model without any
+/// documented value gets none, so callers reject the setting instead of guessing.
 pub(super) fn efforts(model_id: &str) -> &'static [&'static str] {
     match model_id {
         "openai.gpt-6-astra"
+        | "openai.gpt-6.2-cyber"
         | "openai.gpt-5.6-sol"
         | "openai.gpt-5.6-terra"
         | "openai.gpt-5.6-luna" => &["low", "medium", "high", "xhigh", "max"],
         "openai.gpt-6-sol"
         | "openai.gpt-6-luna"
+        | "openai.gpt-6-cyber"
+        | "openai.gpt-daybreak-blue-6-sol"
+        | "openai.gpt-daybreak-blue-6-luna"
         | "moonshotai.kimi-k3"
         | "moonshotai.kimi-k3.1" => &["none", "low", "medium", "high", "xhigh", "max"],
+        // Listed in AWS's launch post; the cards only say effort is honored.
+        // https://aws.amazon.com/blogs/machine-learning/introducing-gemma-4-models-on-amazon-bedrock/
+        "google.gemma-4-31b" | "google.gemma-4-26b-a4b" | "google.gemma-4-e2b" => UP_TO_HIGH,
         _ => &[],
     }
 }

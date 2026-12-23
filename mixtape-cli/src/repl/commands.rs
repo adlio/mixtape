@@ -1,3 +1,4 @@
+use super::text::{escape_controls, truncate};
 use crate::error::CliError;
 use mixtape_core::Agent;
 use std::sync::{Arc, Mutex};
@@ -295,11 +296,7 @@ async fn show_history(agent: &Agent, args: &[&str]) -> Result<(), CliError> {
                 mixtape_core::MessageRole::System => "System",
             };
 
-            let content = if msg.content.len() > 100 {
-                format!("{}...", &msg.content[..100])
-            } else {
-                msg.content.clone()
-            };
+            let content = escape_controls(&truncate(&msg.content, 100));
 
             if msg.role == mixtape_core::MessageRole::User {
                 println!("{}", user_input_margin_line());

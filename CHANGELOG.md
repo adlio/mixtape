@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
 - MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
+- **Breaking:** the CLI's `PermissionRequest` has a new `params` field with the full parameters. Custom prompters should show it, because `formatted_display` can leave parameters out.
+- The CLI escapes terminal control sequences in tool calls, tool results and model responses, except for colors and styles. The approval prompt denies the call when its input is closed.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
 - The default output limit is 32,000 tokens, or the model's own limit if that is lower, up from 4,096. Bedrock reserves this amount from your token quota when a request starts, so accounts with a low quota may want to set `with_max_tokens`.
@@ -42,12 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
+- Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.
 - Claude Opus 4.1 defaults to the US inference profile, the only one Bedrock offers for it.
 - `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
 
 ### Security
 
+- The CLI approval prompt names the tool and shows every parameter in full, with control characters escaped. Before, it relied on output printed above it, which could belong to another call, shorten parameters or be overwritten by them.
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
 

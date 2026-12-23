@@ -16,6 +16,8 @@ const SONNET_5_6: &str = "anthropic.claude-sonnet-5-6";
 const SONNET_5_5: &str = "anthropic.claude-sonnet-5-5";
 const HAIKU_5_5: &str = "anthropic.claude-haiku-5-5";
 const FABLE_5_2: &str = "anthropic.claude-fable-5-2";
+const MYTHOS_5_1: &str = "anthropic.claude-mythos-5-1";
+const MYTHOS_5_2: &str = "anthropic.claude-mythos-5-2";
 
 fn provider(model: &str) -> BedrockProvider {
     let config = aws_sdk_bedrockruntime::Config::builder()
@@ -39,7 +41,9 @@ fn between_tools(model: &str) -> BedrockProvider {
 
 #[test]
 fn all_new_models_take_adaptive_thinking_every_effort_and_schemas() {
-    for model in [OPUS_5_6, SONNET_5_6, SONNET_5_5, HAIKU_5_5, FABLE_5_2] {
+    for model in [
+        OPUS_5_6, SONNET_5_6, SONNET_5_5, HAIKU_5_5, FABLE_5_2, MYTHOS_5_1, MYTHOS_5_2,
+    ] {
         assert!(accepted(provider(model)), "{model}");
         for effort in ["low", "medium", "high", "xhigh", "max"] {
             let configured = provider(model)
@@ -63,7 +67,9 @@ fn all_new_models_take_adaptive_thinking_every_effort_and_schemas() {
 
 #[test]
 fn always_on_models_reject_disabled_thinking_and_forced_tools() {
-    for model in [OPUS_5_6, SONNET_5_6, SONNET_5_5, FABLE_5_2] {
+    for model in [
+        OPUS_5_6, SONNET_5_6, SONNET_5_5, FABLE_5_2, MYTHOS_5_1, MYTHOS_5_2,
+    ] {
         assert!(!accepted(provider(model).with_disabled_thinking()));
         assert!(!accepted(
             provider(model).with_tool_choice(BedrockToolChoice::Any)
@@ -98,12 +104,14 @@ fn only_sonnet_5_5_accepts_between_tools_up_to_high_effort() {
 }
 
 #[test]
-fn fable_5_2_takes_one_default_sampling_value_at_a_time() {
-    assert!(accepted(provider(FABLE_5_2).with_temperature(1.0)));
-    assert!(accepted(provider(FABLE_5_2).with_top_p(0.99)));
-    assert!(!accepted(
-        provider(FABLE_5_2).with_temperature(1.0).with_top_p(0.99)
-    ));
+fn fable_and_mythos_take_one_default_sampling_value_at_a_time() {
+    for model in [FABLE_5_2, MYTHOS_5_1, MYTHOS_5_2] {
+        assert!(accepted(provider(model).with_temperature(1.0)));
+        assert!(accepted(provider(model).with_top_p(0.99)));
+        assert!(!accepted(
+            provider(model).with_temperature(1.0).with_top_p(0.99)
+        ));
+    }
 }
 
 #[test]

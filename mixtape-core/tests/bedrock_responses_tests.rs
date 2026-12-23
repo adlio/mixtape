@@ -105,6 +105,16 @@ fn newer_models_accept_only_the_efforts_on_their_cards() {
         ("openai.gpt-6.2-astra", Some("high"), false),
         ("openai.gpt-6.1-sol", Some("high"), false),
         ("openai.gpt-6.1-terra", None, true),
+        ("openai.gpt-6.3-astra", None, true),
+        ("openai.gpt-6.3-astra", Some("high"), false),
+        ("openai.gpt-6.2-cyber", Some("max"), true),
+        ("openai.gpt-6.2-cyber", Some("none"), false),
+        ("openai.gpt-6-cyber", Some("none"), true),
+        ("openai.gpt-5.6-cyber", None, true),
+        ("openai.gpt-5.6-cyber", Some("high"), false),
+        ("openai.gpt-daybreak-blue-6-sol", Some("none"), true),
+        ("openai.gpt-daybreak-blue-6-luna", Some("xhigh"), true),
+        ("openai.gpt-daybreak-blue-5.6-sol", None, true),
     ] {
         let mut provider = BedrockResponsesProvider::from_sdk_config(&config(), model(id))
             .unwrap()

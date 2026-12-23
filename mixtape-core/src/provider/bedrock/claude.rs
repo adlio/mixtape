@@ -137,7 +137,7 @@ pub(super) fn contract(model_id: &str) -> Option<ClaudeContract> {
             sampling: Sampling::NearDefault,
             ..ALWAYS_ADAPTIVE
         },
-        "fable-5-1" | "fable-5-2" => ClaudeContract {
+        "fable-5-1" | "fable-5-2" | "mythos-5-1" | "mythos-5-2" => ClaudeContract {
             sampling: Sampling::OneDefault,
             ..ALWAYS_ADAPTIVE
         },

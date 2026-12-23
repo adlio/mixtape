@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Claude Opus 4.7, 4.8, 5, 5.5 and 5.6, Sonnet 5, 5.5 and 5.6, Haiku 5.5, and Fable 5, 5.1 and 5.2 as typed models for both the Anthropic API and Bedrock.
 - Bedrock catalog entries for Claude Opus 5.6, Opus 4.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2, GPT-6.2 Astra and Sol, GPT-6.1 Sol and Terra, GPT-6 Sol and Luna, Grok 4.7, Kimi K3.1, and GLM 5.3 and 5.4. The Responses adapter accepts the new GPT and Kimi models.
+- Models limited to approved organizations: Claude Mythos 5.1 and 5.2 as typed models for both providers, Claude Mythos 5 for the Anthropic API only, and Bedrock catalog entries for GPT-6.2, GPT-6 and GPT-5.6 Cyber and the Daybreak Blue versions of GPT-6 Sol, GPT-6 Luna and GPT-5.6 Sol.
+- GPT-6.3 Astra in the Bedrock catalog and the Responses adapter.
+- Gemma 4 31B, 26B-A4B and E2B through `BedrockChatCompletionsProvider`, which calls Bedrock's Mantle endpoint for them. This needs the `bedrock-mantle:CreateInference` permission. `BedrockModelDescriptor` has a new `endpoint` field.
 - `AnthropicProvider::with_adaptive_thinking`, `with_disabled_thinking` and `with_thinking_effort`, and `ThinkingConfig::Adaptive`. The Anthropic SDK gains `OutputConfig`, `ThinkingDisplay` and an `effort` builder method.
 - `ModelProvider::binds_thinking_to_history`. When a conversation manager drops old messages, the agent now removes thinking blocks from the rest for Claude models that reject thinking whose history changed.
 - `ca.` inference-profile IDs on Bedrock.

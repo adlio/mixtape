@@ -18,6 +18,20 @@ pub enum BedrockConversationApi {
     ChatCompletions,
 }
 
+/// The Bedrock endpoint that serves a model.
+///
+/// The endpoint is a property of the model, not a fallback: a model listed as
+/// [`Mantle`](Self::Mantle) is not served by Bedrock Runtime at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BedrockEndpoint {
+    /// `bedrock-runtime.{region}.amazonaws.com`
+    Runtime,
+    /// `bedrock-mantle.{region}.api.aws`, which authorizes requests with
+    /// `bedrock-mantle:CreateInference` instead of `bedrock:InvokeModel`.
+    Mantle,
+}
+
 /// Documented model identity and limits, separate from executable configuration.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct BedrockModelDescriptor {
@@ -26,6 +40,7 @@ pub struct BedrockModelDescriptor {
     pub context_window_label: &'static str,
     pub max_output_label: Option<&'static str>,
     pub conversation_api: BedrockConversationApi,
+    pub endpoint: BedrockEndpoint,
     pub requires_inference_profile: bool,
     pub model_card: &'static str,
 }
@@ -51,12 +66,16 @@ impl BedrockModelDescriptor {
 
 macro_rules! descriptor {
     ($id:literal, $name:literal, $context:literal, $output:expr, $api:ident, $profile:literal, $card:literal) => {
+        descriptor!($id, $name, $context, $output, $api, $profile, $card, Runtime)
+    };
+    ($id:literal, $name:literal, $context:literal, $output:expr, $api:ident, $profile:literal, $card:literal, $endpoint:ident) => {
         BedrockModelDescriptor {
             model_id: $id,
             display_name: $name,
             context_window_label: $context,
             max_output_label: $output,
             conversation_api: BedrockConversationApi::$api,
+            endpoint: BedrockEndpoint::$endpoint,
             requires_inference_profile: $profile,
             model_card: concat!(
                 "https://docs.aws.amazon.com/bedrock/latest/userguide/",
@@ -225,6 +244,35 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         true,
         "model-card-anthropic-claude-fable-5-2"
     ),
+    // Organizations verified by Anthropic only. Claude Mythos 5 is missing
+    // because Bedrock serves it only through the Messages API on Mantle.
+    descriptor!(
+        "anthropic.claude-mythos-5-1",
+        "Claude Mythos 5.1",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-mythos-5-1"
+    ),
+    descriptor!(
+        "anthropic.claude-mythos-5-2",
+        "Claude Mythos 5.2",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-mythos-5-2"
+    ),
+    descriptor!(
+        "openai.gpt-6.3-astra",
+        "GPT-6.3 Astra",
+        "1,050,000",
+        Some("130,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-3-astra"
+    ),
     descriptor!(
         "openai.gpt-6.2-astra",
         "GPT-6.2 Astra",
@@ -314,6 +362,61 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         Converse,
         true,
         "model-card-openai-gpt-56-luna"
+    ),
+    // OpenAI Daybreak: customers approved for these models only.
+    descriptor!(
+        "openai.gpt-6.2-cyber",
+        "GPT-6.2 Cyber",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-2-cyber"
+    ),
+    descriptor!(
+        "openai.gpt-6-cyber",
+        "GPT-6 Cyber",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-cyber"
+    ),
+    descriptor!(
+        "openai.gpt-5.6-cyber",
+        "GPT-5.6 Cyber",
+        "1,050,000",
+        None,
+        Converse,
+        true,
+        "model-card-openai-gpt-56-cyber"
+    ),
+    descriptor!(
+        "openai.gpt-daybreak-blue-6-sol",
+        "Daybreak Blue: GPT-6 Sol",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-daybreak-blue-6-sol"
+    ),
+    descriptor!(
+        "openai.gpt-daybreak-blue-6-luna",
+        "Daybreak Blue: GPT-6 Luna",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-daybreak-blue-6-luna"
+    ),
+    descriptor!(
+        "openai.gpt-daybreak-blue-5.6-sol",
+        "Daybreak Blue: GPT-5.6 Sol",
+        "1,050,000",
+        None,
+        Converse,
+        true,
+        "model-card-openai-gpt-daybreak-blue-56-sol"
     ),
     descriptor!(
         "minimax.minimax-m2.5",
@@ -415,6 +518,36 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         true,
         "model-card-moonshot-ai-kimi-k3"
     ),
+    descriptor!(
+        "google.gemma-4-31b",
+        "Gemma 4 31B",
+        "256K",
+        None,
+        ChatCompletions,
+        false,
+        "model-card-google-gemma-4-31b",
+        Mantle
+    ),
+    descriptor!(
+        "google.gemma-4-26b-a4b",
+        "Gemma 4 26B-A4B",
+        "256K",
+        None,
+        ChatCompletions,
+        false,
+        "model-card-google-gemma-4-26b-a4b",
+        Mantle
+    ),
+    descriptor!(
+        "google.gemma-4-e2b",
+        "Gemma 4 E2B",
+        "128K",
+        None,
+        ChatCompletions,
+        false,
+        "model-card-google-gemma-4-e2b",
+        Mantle
+    ),
 ];
 
 /// Find a descriptor by base model ID or geographic inference-profile ID.
@@ -434,7 +567,7 @@ mod tests {
 
     #[test]
     fn catalog_ids_are_unique_and_constructible_without_implicit_routing() {
-        assert_eq!(BEDROCK_MODEL_CATALOG.len(), 38);
+        assert_eq!(BEDROCK_MODEL_CATALOG.len(), 50);
         let mut seen = HashSet::new();
         for descriptor in BEDROCK_MODEL_CATALOG {
             assert!(seen.insert(descriptor.model_id));
@@ -485,5 +618,21 @@ mod tests {
                 .conversation_api,
             BedrockConversationApi::ChatCompletions
         );
+    }
+
+    #[test]
+    fn only_gemma_4_needs_the_mantle_endpoint() {
+        for model in BEDROCK_MODEL_CATALOG {
+            let mantle = model.endpoint == BedrockEndpoint::Mantle;
+            assert_eq!(mantle, model.model_id.starts_with("google.gemma-4-"));
+            if mantle {
+                // Mantle has no Converse API and no cross-Region profiles.
+                assert_eq!(
+                    model.conversation_api,
+                    BedrockConversationApi::ChatCompletions
+                );
+                assert!(!model.requires_inference_profile);
+            }
+        }
     }
 }

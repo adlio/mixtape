@@ -185,9 +185,10 @@ pub use provider::{BedrockChatCompletionsProvider, BedrockProvider, BedrockRespo
 
 // Anthropic Claude
 pub use models::{
-    ClaudeFable5, ClaudeFable5_1, ClaudeFable5_2, ClaudeHaiku4_5, ClaudeHaiku5_5, ClaudeOpus4_5,
-    ClaudeOpus4_6, ClaudeOpus4_7, ClaudeOpus4_8, ClaudeOpus5, ClaudeOpus5_5, ClaudeOpus5_6,
-    ClaudeSonnet4_6, ClaudeSonnet5, ClaudeSonnet5_5, ClaudeSonnet5_6,
+    ClaudeFable5, ClaudeFable5_1, ClaudeFable5_2, ClaudeHaiku4_5, ClaudeHaiku5_5, ClaudeMythos5,
+    ClaudeMythos5_1, ClaudeMythos5_2, ClaudeOpus4_5, ClaudeOpus4_6, ClaudeOpus4_7, ClaudeOpus4_8,
+    ClaudeOpus5, ClaudeOpus5_5, ClaudeOpus5_6, ClaudeSonnet4_6, ClaudeSonnet5, ClaudeSonnet5_5,
+    ClaudeSonnet5_6,
 };
 // Amazon Nova
 pub use models::{Nova2Lite, Nova2Sonic, NovaLite, NovaMicro, NovaPro};

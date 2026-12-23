@@ -19,7 +19,8 @@
 
 mod catalog;
 pub use catalog::{
-    bedrock_model_descriptor, BedrockConversationApi, BedrockModelDescriptor, BEDROCK_MODEL_CATALOG,
+    bedrock_model_descriptor, BedrockConversationApi, BedrockEndpoint, BedrockModelDescriptor,
+    BEDROCK_MODEL_CATALOG,
 };
 
 mod claude;
@@ -51,17 +52,40 @@ pub use qwen::*;
 ///
 /// This macro creates a model struct that implements:
 /// - `Model` trait (always)
-/// - `BedrockModel` trait (always)
+/// - `BedrockModel` trait (if `bedrock_id` is provided)
 /// - `AnthropicModel` trait (if `anthropic_id` is provided)
 ///
 /// Attributes before the name are applied to the struct. Mark a model
 /// `#[deprecated]` once a provider that offered it has retired it, and keep the
 /// struct so existing code still compiles.
 ///
+/// Leave out `bedrock_id` for a model that no Bedrock provider here can call, so
+/// that using it with one fails to compile.
+///
 /// Optional fields:
 /// - `anthropic_id` - Anthropic API model ID (enables AnthropicModel trait)
 /// - `default_inference_profile` - Default inference profile for Bedrock (e.g., Global)
 macro_rules! define_model {
+    // Anthropic API only
+    (
+        $(#[$meta:meta])*
+        $name:ident {
+            display_name: $display_name:expr,
+            context_tokens: $context_tokens:expr,
+            output_tokens: $output_tokens:expr,
+            anthropic_id: $anthropic_id:expr
+        }
+    ) => {
+        $crate::models::define_model!(@model [$(#[$meta])*] $name, $display_name, $context_tokens, $output_tokens);
+
+        #[allow(deprecated)]
+        impl $crate::model::AnthropicModel for $name {
+            fn anthropic_id(&self) -> &'static str {
+                $anthropic_id
+            }
+        }
+    };
+
     (
         $(#[$meta:meta])*
         $name:ident {
@@ -73,6 +97,29 @@ macro_rules! define_model {
             $(, default_inference_profile: $profile:expr)?
         }
     ) => {
+        $crate::models::define_model!(@model [$(#[$meta])*] $name, $display_name, $context_tokens, $output_tokens);
+
+        #[allow(deprecated)]
+        impl $crate::model::BedrockModel for $name {
+            fn bedrock_id(&self) -> &'static str {
+                $bedrock_id
+            }
+
+            $crate::models::define_model!(@inference_profile $($profile)?);
+        }
+
+        $(
+            #[allow(deprecated)]
+            impl $crate::model::AnthropicModel for $name {
+                fn anthropic_id(&self) -> &'static str {
+                    $anthropic_id
+                }
+            }
+        )?
+    };
+
+    // Helper: the struct and its `Model` implementation
+    (@model [$(#[$meta:meta])*] $name:ident, $display_name:expr, $context_tokens:expr, $output_tokens:expr) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, Default)]
         pub struct $name;
@@ -96,24 +143,6 @@ macro_rules! define_model {
                 text.len().div_ceil(4)
             }
         }
-
-        #[allow(deprecated)]
-        impl $crate::model::BedrockModel for $name {
-            fn bedrock_id(&self) -> &'static str {
-                $bedrock_id
-            }
-
-            $crate::models::define_model!(@inference_profile $($profile)?);
-        }
-
-        $(
-            #[allow(deprecated)]
-            impl $crate::model::AnthropicModel for $name {
-                fn anthropic_id(&self) -> &'static str {
-                    $anthropic_id
-                }
-            }
-        )?
     };
 
     // Helper: generate default_inference_profile method if profile is specified
@@ -182,6 +211,8 @@ mod tests {
             &ClaudeFable5_2,
             &ClaudeFable5_1,
             &ClaudeFable5,
+            &ClaudeMythos5_2,
+            &ClaudeMythos5_1,
             &ClaudeOpus5_5,
             &ClaudeSonnet5_5,
             &ClaudeOpus5,
@@ -268,6 +299,8 @@ mod tests {
             &ClaudeFable5_2,
             &ClaudeFable5_1,
             &ClaudeFable5,
+            &ClaudeMythos5_2,
+            &ClaudeMythos5_1,
             &ClaudeOpus5_5,
             &ClaudeSonnet5_5,
             &ClaudeOpus5,
@@ -350,6 +383,8 @@ mod tests {
             ClaudeFable5_2 => "claude-fable-5-2",
             ClaudeFable5_1 => "claude-fable-5-1",
             ClaudeFable5 => "claude-fable-5",
+            ClaudeMythos5_2 => "claude-mythos-5-2",
+            ClaudeMythos5_1 => "claude-mythos-5-1",
             ClaudeOpus5_5 => "claude-opus-5-5",
             ClaudeSonnet5_5 => "claude-sonnet-5-5",
             ClaudeOpus5 => "claude-opus-5",
@@ -357,6 +392,10 @@ mod tests {
             ClaudeOpus4_8 => "claude-opus-4-8",
             ClaudeOpus4_7 => "claude-opus-4-7",
         );
+        // Anthropic API only: Bedrock serves it through an API mixtape lacks.
+        assert_eq!(ClaudeMythos5.anthropic_id(), "claude-mythos-5");
+        assert_eq!(ClaudeMythos5.max_context_tokens(), 1_000_000);
+        assert_eq!(ClaudeMythos5.max_output_tokens(), 128_000);
         assert_eq!(ClaudeOpus4_6.max_context_tokens(), 1_000_000);
         assert_eq!(ClaudeSonnet4_6.max_context_tokens(), 1_000_000);
     }

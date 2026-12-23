@@ -112,7 +112,7 @@ impl Tool for ReadQueryTool {
             let mut stmt = conn.prepare(&query)?;
 
             // Get column names
-            let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let columns: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
 
             // Convert params to rusqlite values
             let params_ref: Vec<Box<dyn rusqlite::ToSql>> =

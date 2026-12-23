@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
+
+### Security
+
+- Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375. Two `rmcp` advisories remain, because their fixes need a new major version.
+
 ## [0.6.0] - 2026-11-04
 
 ### Added

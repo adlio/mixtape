@@ -82,6 +82,24 @@ impl ReadQueryTool {
             .iter()
             .any(|prefix| normalized.starts_with(prefix))
     }
+
+    /// Whether running this statement leaves the database file unchanged.
+    ///
+    /// The query's first word can't tell, because `WITH` can also introduce an
+    /// INSERT, UPDATE or DELETE and some pragmas write, so this asks SQLite.
+    fn leaves_database_unchanged(stmt: &rusqlite::Statement, sql: &str) -> bool {
+        // SQLite reports these two as writes, but EXPLAIN doesn't run the
+        // statement, and without a value the pragma only shows the journal mode
+        let is_explain = stmt.is_explain() != 0;
+        let shows_journal_mode = sql
+            .trim()
+            .trim_end_matches(';')
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .eq(["pragma", "journal_mode"]);
+
+        stmt.readonly() || is_explain || shows_journal_mode
+    }
 }
 
 impl Tool for ReadQueryTool {
@@ -110,6 +128,11 @@ impl Tool for ReadQueryTool {
 
         let result = with_connection(input.db_path, move |conn| {
             let mut stmt = conn.prepare(&query)?;
+            if !Self::leaves_database_unchanged(&stmt, &query) {
+                return Err(SqliteToolError::InvalidQuery(
+                    "This query would modify the database. Use sqlite_write_query for modifications.".to_string(),
+                ));
+            }
 
             // Get column names
             let columns: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
@@ -518,5 +541,61 @@ mod tests {
 
         let json = unwrap_json(result);
         assert!(json["rows"][0][1].is_null());
+    }
+
+    #[tokio::test]
+    async fn test_queries_that_write_are_rejected() {
+        let db = TestDatabase::with_schema(
+            "CREATE TABLE users (id INTEGER, name TEXT);
+             INSERT INTO users VALUES (1, 'Alice');",
+        )
+        .await;
+
+        for query in [
+            "WITH x AS (SELECT 1) DELETE FROM users",
+            "WITH x AS (SELECT 1) DELETE FROM users RETURNING *",
+            "WITH x AS (SELECT 1) UPDATE users SET name = 'Bob'",
+            "WITH x AS (SELECT 2) INSERT INTO users SELECT *, 'Bob' FROM x",
+            "PRAGMA user_version = 3",
+            "PRAGMA journal_mode = WAL",
+        ] {
+            let error = ReadQueryTool
+                .execute(ReadQueryInput::new(query).db_path(db.key()))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("would modify"), "{query}: {error}");
+        }
+
+        let rows = db.query("SELECT id, name FROM users");
+        assert_eq!(rows, [[serde_json::json!(1), serde_json::json!("Alice")]]);
+        assert_eq!(db.query("PRAGMA user_version"), [[0]]);
+        assert_eq!(db.query("PRAGMA journal_mode"), [["delete"]]);
+    }
+
+    #[tokio::test]
+    async fn test_queries_that_only_inspect_are_allowed() {
+        let db = TestDatabase::with_schema(
+            "CREATE TABLE users (id INTEGER);
+             INSERT INTO users VALUES (1);",
+        )
+        .await;
+
+        for query in [
+            "WITH x AS (SELECT * FROM users) SELECT * FROM x",
+            "EXPLAIN DELETE FROM users",
+            "EXPLAIN QUERY PLAN DELETE FROM users",
+            "PRAGMA journal_mode",
+            "pragma journal_mode;",
+            "PRAGMA user_version",
+            "PRAGMA integrity_check",
+        ] {
+            let result = ReadQueryTool
+                .execute(ReadQueryInput::new(query).db_path(db.key()))
+                .await;
+            assert!(result.is_ok(), "{query}: {result:?}");
+        }
+
+        assert_eq!(db.query("SELECT count(*) FROM users"), [[1]]);
     }
 }

@@ -9,6 +9,22 @@ fn invalid(message: &str) -> ProviderError {
     ProviderError::Configuration(message.into())
 }
 
+/// Reasoning effort values documented on a model's AWS card. A model whose card
+/// lists none gets none, so callers reject the setting instead of guessing.
+pub(super) fn efforts(model_id: &str) -> &'static [&'static str] {
+    match model_id {
+        "openai.gpt-6-astra"
+        | "openai.gpt-5.6-sol"
+        | "openai.gpt-5.6-terra"
+        | "openai.gpt-5.6-luna" => &["low", "medium", "high", "xhigh", "max"],
+        "openai.gpt-6-sol"
+        | "openai.gpt-6-luna"
+        | "moonshotai.kimi-k3"
+        | "moonshotai.kimi-k3.1" => &["none", "low", "medium", "high", "xhigh", "max"],
+        _ => &[],
+    }
+}
+
 pub(super) fn validate_schema(schema: &BedrockJsonSchema) -> Result<(), ProviderError> {
     if schema.name.is_empty()
         || schema.name.len() > 64

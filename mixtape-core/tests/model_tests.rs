@@ -1,5 +1,5 @@
 use mixtape_core::{
-    ClaudeSonnet4_5, ContentBlock, DocumentFormat, ImageFormat, Message, Model, ToolResult,
+    ClaudeSonnet5_6, ContentBlock, DocumentFormat, ImageFormat, Message, Model, ToolResult,
     ToolResultBlock, ToolResultStatus, ToolUseBlock,
 };
 
@@ -7,7 +7,7 @@ use mixtape_core::{
 
 #[test]
 fn test_estimate_token_count_basic() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     // Empty string
     assert_eq!(model.estimate_token_count(""), 0);
@@ -25,7 +25,7 @@ fn test_estimate_token_count_basic() {
 
 #[test]
 fn test_estimate_message_tokens_user_text() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let messages = vec![Message::user("Hello, world!")]; // 13 chars = 4 tokens + 4 role overhead
 
@@ -37,7 +37,7 @@ fn test_estimate_message_tokens_user_text() {
 
 #[test]
 fn test_estimate_message_tokens_multiple_messages() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let messages = vec![
         Message::user("Hello"),       // 5 chars = 2 tokens + 4 role
@@ -52,7 +52,7 @@ fn test_estimate_message_tokens_multiple_messages() {
 
 #[test]
 fn test_estimate_content_block_tokens_text() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let block = ContentBlock::Text("This is a test message".to_string());
     let estimate = model.estimate_content_block_tokens(&block);
@@ -63,7 +63,7 @@ fn test_estimate_content_block_tokens_text() {
 
 #[test]
 fn test_estimate_content_block_tokens_tool_use() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let tool_use = ToolUseBlock {
         id: "tool_123".to_string(),
@@ -85,7 +85,7 @@ fn test_estimate_content_block_tokens_tool_use() {
 
 #[test]
 fn test_estimate_content_block_tokens_tool_result_text() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let result = ToolResultBlock {
         tool_use_id: "tool_123".to_string(),
@@ -103,7 +103,7 @@ fn test_estimate_content_block_tokens_tool_result_text() {
 
 #[test]
 fn test_estimate_content_block_tokens_tool_result_json() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let result = ToolResultBlock {
         tool_use_id: "id".to_string(),
@@ -124,7 +124,7 @@ fn test_estimate_content_block_tokens_tool_result_json() {
 
 #[test]
 fn test_estimate_content_block_tokens_tool_result_image() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     // 7500 bytes = ~10 tokens (1 token per 750 bytes) + 85 base overhead
     let image_data = vec![0u8; 7500];
@@ -152,7 +152,7 @@ fn test_estimate_content_block_tokens_tool_result_image() {
 
 #[test]
 fn test_estimate_content_block_tokens_tool_result_document() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     // 5000 bytes = 10 tokens (1 per 500 bytes) + 50 base overhead
     let doc_data = vec![0u8; 5000];
@@ -181,7 +181,7 @@ fn test_estimate_content_block_tokens_tool_result_document() {
 
 #[test]
 fn test_estimate_message_tokens_with_tool_content() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     // Create a message with multiple content blocks including tool use
     let tool_use = ToolUseBlock {
@@ -206,7 +206,7 @@ fn test_estimate_message_tokens_with_tool_content() {
 
 #[test]
 fn test_estimate_empty_messages() {
-    let model = ClaudeSonnet4_5;
+    let model = ClaudeSonnet5_6;
 
     let messages: Vec<Message> = vec![];
     let estimate = model.estimate_message_tokens(&messages);

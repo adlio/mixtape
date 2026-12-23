@@ -46,6 +46,10 @@ define_model!(
 
 define_model!(
     /// Nova Premier - Highest capability Nova model with 1M context
+    #[deprecated(
+        since = "0.7.0",
+        note = "Amazon Bedrock ended this model on 2026-09-14; use Nova2Lite or NovaPro"
+    )]
     NovaPremier {
         display_name: "Nova Premier",
         bedrock_id: "amazon.nova-premier-v1:0",

@@ -64,6 +64,8 @@ define_model!(
 
 define_model!(
     /// Voxtral Mini 3B - Speech and text input model
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     VoxtralMini3B {
         display_name: "Voxtral Mini 3B",
         bedrock_id: "mistral.voxtral-mini-3b-2507",
@@ -74,6 +76,8 @@ define_model!(
 
 define_model!(
     /// Voxtral Small 24B - Speech and text input model
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     VoxtralSmall24B {
         display_name: "Voxtral Small 24B",
         bedrock_id: "mistral.voxtral-small-24b-2507",

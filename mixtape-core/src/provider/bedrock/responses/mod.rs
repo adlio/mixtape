@@ -210,11 +210,18 @@ impl BedrockResponsesProvider {
         let model_id = self.model_id();
         if !matches!(
             model_id,
-            "openai.gpt-6-astra"
+            "openai.gpt-6.2-astra"
+                | "openai.gpt-6.2-sol"
+                | "openai.gpt-6.1-sol"
+                | "openai.gpt-6.1-terra"
+                | "openai.gpt-6-astra"
+                | "openai.gpt-6-sol"
+                | "openai.gpt-6-luna"
                 | "openai.gpt-5.6-sol"
                 | "openai.gpt-5.6-terra"
                 | "openai.gpt-5.6-luna"
                 | "moonshotai.kimi-k3"
+                | "moonshotai.kimi-k3.1"
         ) {
             return Err(invalid("Responses on Bedrock Runtime is not verified for this model; no fallback is selected"));
         }
@@ -226,11 +233,7 @@ impl BedrockResponsesProvider {
         // Validate default targets as well as targets set by the builder.
         self.clone().with_inference_target(self.target.clone())?;
         if let Some(effort) = &self.reasoning_effort {
-            let supported = if model_id == "moonshotai.kimi-k3" {
-                matches!(effort.as_str(), "low" | "high" | "max")
-            } else {
-                matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max")
-            };
+            let supported = super::openai_controls::efforts(model_id).contains(&effort.as_str());
             if !supported {
                 return Err(invalid(
                     "Responses reasoning effort is not verified for this model/value",

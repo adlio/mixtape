@@ -58,11 +58,11 @@ pub use presentation::{
 ///
 /// # Example
 /// ```ignore
-/// use mixtape_core::{Agent, ClaudeSonnet4_5};
+/// use mixtape_core::{Agent, ClaudeSonnet5_6};
 /// use mixtape_cli::run_cli;
 ///
 /// let agent = Agent::builder()
-///     .bedrock(ClaudeSonnet4_5)
+///     .bedrock(ClaudeSonnet5_6)
 ///     .build()
 ///     .await?;
 ///

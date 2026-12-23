@@ -100,6 +100,7 @@ pub(super) fn validate(
     schema: Option<&BedrockJsonSchema>,
     thinking: Option<&Value>,
 ) -> Result<(), ProviderError> {
+    let contract = super::claude::contract(model_id);
     let mut ttls = Vec::new();
     ttls.extend(cache.tools);
     ttls.extend(cache.system);
@@ -110,23 +111,9 @@ pub(super) fn validate(
         ));
     }
     if !ttls.is_empty() {
-        // AWS prompt-caching table reviewed 2026-09-22. This deliberately does not
-        // infer support for all models in a vendor family or other APIs.
-        let extended = matches!(
-            model_id,
-            "anthropic.claude-opus-5"
-                | "anthropic.claude-opus-5-5"
-                | "anthropic.claude-sonnet-5"
-                | "anthropic.claude-opus-4-8"
-                | "anthropic.claude-opus-4-7"
-                | "anthropic.claude-opus-4-6-v1"
-                | "anthropic.claude-sonnet-4-6"
-                | "anthropic.claude-opus-4-5-20251101-v1:0"
-                | "anthropic.claude-sonnet-4-5-20250929-v1:0"
-                | "anthropic.claude-haiku-4-5-20251001-v1:0"
-                | "anthropic.claude-fable-5"
-                | "anthropic.claude-fable-5-1"
-        );
+        // AWS prompt-caching table. This deliberately does not infer support for
+        // all models in a vendor family or other APIs.
+        let extended = contract.is_some_and(|value| value.one_hour_cache);
         let five_minutes = extended
             || matches!(
                 model_id,
@@ -151,9 +138,9 @@ pub(super) fn validate(
         choice,
         Some(BedrockToolChoice::Any | BedrockToolChoice::Tool(_))
     ) {
-        if model_id == "anthropic.claude-opus-5-5" {
+        if contract.is_some_and(|value| !value.forced_tools) {
             return Err(invalid(
-                "Opus 5.5 does not support forced tool choice; use Auto or None",
+                "This model does not support forced tool choice; use Auto or None",
             ));
         }
         if !model_id.starts_with("anthropic.claude-") && !model_id.starts_with("amazon.nova-") {
@@ -167,24 +154,14 @@ pub(super) fn validate(
         {
             Some("disabled") => false,
             Some("enabled" | "adaptive") => true,
-            _ => {
-                matches!(
-                    model_id,
-                    "anthropic.claude-opus-5" | "anthropic.claude-sonnet-5"
-                ) || model_id.starts_with("anthropic.claude-fable-")
-            }
+            _ => contract.is_some_and(|value| value.thinks_by_default),
         };
         if enabled && model_id.starts_with("anthropic.") {
             return Err(invalid("Claude thinking requires automatic tool choice; disable thinking before forcing a tool"));
         }
     }
     if let Some(schema) = schema {
-        // Opus 5's card explicitly lists native structured outputs as unsupported.
-        // Positive support is currently confirmed for these two Converse models.
-        if !matches!(
-            model_id,
-            "anthropic.claude-opus-4-5-20251101-v1:0" | "anthropic.claude-sonnet-4-5-20250929-v1:0"
-        ) {
+        if !contract.is_some_and(|value| value.json_schema) {
             return Err(invalid("Native JSON schema output is not verified for this model on Converse; application validation is still required"));
         }
         schema.output_config()?;
@@ -363,8 +340,12 @@ mod tests {
     }
 
     #[test]
-    fn opus_five_schema_and_forced_thinking_combinations_are_not_assumed_supported() {
+    fn opus_five_supports_schema_and_forces_tools_only_without_thinking() {
         assert!(provider("anthropic.claude-opus-5")
+            .with_output_schema(schema())
+            .validate_configuration()
+            .is_ok());
+        assert!(provider("minimax.minimax-m2.5")
             .with_output_schema(schema())
             .validate_configuration()
             .is_err());

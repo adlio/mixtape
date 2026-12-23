@@ -1,24 +1,25 @@
 //! Anthropic direct API provider implementation
 
 mod conversion;
+mod streaming;
 
 use super::retry::{retry_with_backoff, RetryCallback, RetryConfig, RetryInfo};
 use super::{ModelProvider, ProviderError, StreamEvent};
 use crate::events::TokenUsage;
 use crate::model::{AnthropicModel, ModelResponse};
-use crate::types::{Message, StopReason, ThinkingConfig, ToolDefinition, ToolUseBlock};
+use crate::types::{Message, StopReason, ThinkingConfig, ToolDefinition};
 use conversion::{
     from_anthropic_message, from_anthropic_stop_reason, to_anthropic_message, to_anthropic_tool,
 };
 use futures::stream::BoxStream;
 use futures::StreamExt;
 use mixtape_anthropic_sdk::{
-    Anthropic, AnthropicError, BetaFeature, ContentBlock as AnthropicContentBlock,
-    ContentBlockDelta, MessageCreateParams, MessageStreamEvent, Tool as AnthropicTool,
+    Anthropic, AnthropicError, BetaFeature, MessageCreateParams, MessageStreamEvent,
+    Tool as AnthropicTool,
 };
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use streaming::StreamAssembler;
 
 /// Default maximum tokens to generate
 const DEFAULT_MAX_TOKENS: i32 = 4096;
@@ -51,9 +52,9 @@ fn classify_anthropic_error(err: &AnthropicError) -> ProviderError {
 /// Create one by passing a model that implements `AnthropicModel`:
 ///
 /// ```ignore
-/// use mixtape_core::{AnthropicProvider, ClaudeSonnet4_5};
+/// use mixtape_core::{AnthropicProvider, ClaudeSonnet5_6};
 ///
-/// let provider = AnthropicProvider::from_env(ClaudeSonnet4_5)?;
+/// let provider = AnthropicProvider::from_env(ClaudeSonnet5_6)?;
 /// ```
 pub struct AnthropicProvider {
     client: Anthropic,
@@ -66,6 +67,7 @@ pub struct AnthropicProvider {
     top_p: Option<f32>,
     top_k: Option<u32>,
     thinking_config: Option<ThinkingConfig>,
+    effort: Option<String>,
     betas: Option<Vec<BetaFeature>>,
     retry_config: RetryConfig,
     on_retry: Option<RetryCallback>,
@@ -84,6 +86,7 @@ impl Clone for AnthropicProvider {
             top_p: self.top_p,
             top_k: self.top_k,
             thinking_config: self.thinking_config,
+            effort: self.effort.clone(),
             betas: self.betas.clone(),
             retry_config: self.retry_config.clone(),
             on_retry: self.on_retry.clone(),
@@ -99,9 +102,9 @@ impl AnthropicProvider {
     /// # Example
     ///
     /// ```ignore
-    /// use mixtape_core::{AnthropicProvider, ClaudeSonnet4_5};
+    /// use mixtape_core::{AnthropicProvider, ClaudeSonnet5_6};
     ///
-    /// let provider = AnthropicProvider::from_env(ClaudeSonnet4_5)?;
+    /// let provider = AnthropicProvider::from_env(ClaudeSonnet5_6)?;
     /// ```
     pub fn from_env(model: impl AnthropicModel) -> Result<Self, ProviderError> {
         let client = Anthropic::from_env().map_err(|e| classify_anthropic_error(&e))?;
@@ -113,9 +116,9 @@ impl AnthropicProvider {
     /// # Example
     ///
     /// ```ignore
-    /// use mixtape_core::{AnthropicProvider, ClaudeSonnet4_5};
+    /// use mixtape_core::{AnthropicProvider, ClaudeSonnet5_6};
     ///
-    /// let provider = AnthropicProvider::new("sk-ant-...", ClaudeSonnet4_5)?;
+    /// let provider = AnthropicProvider::new("sk-ant-...", ClaudeSonnet5_6)?;
     /// ```
     pub fn new(
         api_key: impl Into<String>,
@@ -138,6 +141,7 @@ impl AnthropicProvider {
             top_p: None,
             top_k: None,
             thinking_config: None,
+            effort: None,
             betas: None,
             retry_config: RetryConfig::default(),
             on_retry: None,
@@ -174,9 +178,12 @@ impl AnthropicProvider {
     /// before providing a response. The budget_tokens parameter controls
     /// how many tokens the model can use for thinking (must be >= 1024).
     ///
+    /// Models from Claude 4.7 onwards reject a token budget; use
+    /// `with_adaptive_thinking` and `with_thinking_effort` for those.
+    ///
     /// # Example
     /// ```ignore
-    /// let provider = AnthropicProvider::from_env(ClaudeSonnet4_5)?
+    /// let provider = AnthropicProvider::from_env(ClaudeHaiku4_5)?
     ///     .with_thinking(4096);
     /// ```
     pub fn with_thinking(mut self, budget_tokens: u32) -> Self {
@@ -184,7 +191,42 @@ impl AnthropicProvider {
         self
     }
 
+    /// Let the model decide when and how much to think
+    ///
+    /// Supported from Claude 4.6 onwards. Claude 5 models already do this when no
+    /// thinking setting is sent; Claude 4.6 to 4.8 think only when asked to.
+    pub fn with_adaptive_thinking(mut self) -> Self {
+        self.thinking_config = Some(ThinkingConfig::Adaptive);
+        self
+    }
+
+    /// Explicitly disable thinking
+    ///
+    /// Models whose thinking is always on, such as Opus 5.6, Sonnet 5.6 and the
+    /// Fable models, reject this. Use a lower effort for those.
+    pub fn with_disabled_thinking(mut self) -> Self {
+        self.thinking_config = Some(ThinkingConfig::Disabled);
+        self
+    }
+
+    /// Set Claude's output effort: `low`, `medium`, `high`, `xhigh` or `max`
+    ///
+    /// Supported levels depend on the model, and the API rejects others. See
+    /// <https://platform.claude.com/docs/en/build-with-claude/effort>.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let provider = AnthropicProvider::from_env(ClaudeOpus5_6)?
+    ///     .with_thinking_effort("high");
+    /// ```
+    pub fn with_thinking_effort(mut self, effort: impl Into<String>) -> Self {
+        self.effort = Some(effort.into());
+        self
+    }
+
     /// Enable 1M token context window for Claude Sonnet 4/4.5 (beta)
+    ///
+    /// Claude 4.6 and later (except Haiku 4.5) already have a 1M window without this.
     ///
     /// Expands the context window from 200K to 1 million tokens.
     ///
@@ -252,7 +294,7 @@ impl AnthropicProvider {
     ///
     /// # Example
     /// ```ignore
-    /// let provider = AnthropicProvider::from_env(ClaudeSonnet4_5)?
+    /// let provider = AnthropicProvider::from_env(ClaudeSonnet5_6)?
     ///     .with_retry_callback(|info| {
     ///         eprintln!("⚠ Retry {}/{} in {:?}: {}",
     ///             info.attempt, info.max_attempts, info.delay, info.error);
@@ -295,9 +337,13 @@ impl AnthropicProvider {
                 ThinkingConfig::Enabled { budget_tokens } => {
                     mixtape_anthropic_sdk::ThinkingConfig::enabled(budget_tokens)
                 }
+                ThinkingConfig::Adaptive => mixtape_anthropic_sdk::ThinkingConfig::adaptive(),
                 ThinkingConfig::Disabled => mixtape_anthropic_sdk::ThinkingConfig::disabled(),
             };
             builder = builder.thinking_config(sdk_config);
+        }
+        if let Some(effort) = &self.effort {
+            builder = builder.effort(effort);
         }
         if let Some(betas) = &self.betas {
             builder = builder.betas(betas.clone());
@@ -311,6 +357,10 @@ impl AnthropicProvider {
 impl ModelProvider for AnthropicProvider {
     fn name(&self) -> &str {
         &self.model_name
+    }
+
+    fn binds_thinking_to_history(&self) -> bool {
+        super::claude_binds_thinking(&self.model_id)
     }
 
     fn max_context_tokens(&self) -> usize {
@@ -409,68 +459,17 @@ impl ModelProvider for AnthropicProvider {
         // Convert the SDK stream into our StreamEvent stream
         let event_stream = async_stream::stream! {
             let mut stream = stream;
-            let mut tool_uses_in_progress: HashMap<usize, (String, String, String)> = HashMap::new();
-            let mut input_tokens: usize = 0;
-            let mut output_tokens: usize = 0;
+            let mut assembler = StreamAssembler::default();
 
             while let Some(event_result) = stream.next().await {
                 match event_result {
-                    Ok(event) => match event {
-                        MessageStreamEvent::MessageStart { message } => {
-                            // Capture input tokens from the initial message
-                            input_tokens = message.usage.input_tokens as usize;
+                    // The stop reason was already sent via MessageDelta.
+                    Ok(MessageStreamEvent::MessageStop) => break,
+                    Ok(event) => {
+                        for event in assembler.push(event) {
+                            yield Ok(event);
                         }
-                        MessageStreamEvent::ContentBlockStart {
-                            index,
-                            content_block: AnthropicContentBlock::ToolUse { id, name, .. },
-                        } => {
-                            tool_uses_in_progress.insert(index, (id, name, String::new()));
-                        }
-                        MessageStreamEvent::ContentBlockStart { .. } => {
-                            // Ignore non-tool-use content blocks (e.g., text blocks)
-                        }
-                        MessageStreamEvent::ContentBlockDelta { index, delta } => {
-                            match delta {
-                                ContentBlockDelta::TextDelta { text } => {
-                                    yield Ok(StreamEvent::TextDelta(text));
-                                }
-                                ContentBlockDelta::InputJsonDelta { partial_json } => {
-                                    if let Some(entry) = tool_uses_in_progress.get_mut(&index) {
-                                        entry.2.push_str(&partial_json);
-                                    }
-                                }
-                                ContentBlockDelta::ThinkingDelta { thinking } => {
-                                    yield Ok(StreamEvent::ThinkingDelta(thinking));
-                                }
-                                // Signature deltas are internal to thinking verification
-                                ContentBlockDelta::SignatureDelta { .. } => {}
-                            }
-                        }
-                        MessageStreamEvent::ContentBlockStop { index } => {
-                            if let Some((id, name, input_json)) = tool_uses_in_progress.remove(&index) {
-                                let input = serde_json::from_str(&input_json).unwrap_or_default();
-                                yield Ok(StreamEvent::ToolUse(ToolUseBlock { id, name, input }));
-                            }
-                        }
-                        MessageStreamEvent::MessageStop => {
-                            // Don't emit another Stop - the real stop_reason
-                            // was already sent via MessageDelta
-                            break;
-                        }
-                        MessageStreamEvent::MessageDelta { delta, usage } => {
-                            // Capture output tokens from delta
-                            if let Some(u) = usage {
-                                output_tokens = u.output_tokens as usize;
-                            }
-                            if let Some(stop_reason) = delta.stop_reason {
-                                yield Ok(StreamEvent::Stop {
-                                    stop_reason: from_anthropic_stop_reason(&stop_reason),
-                                    usage: Some(TokenUsage { input_tokens, output_tokens }),
-                                });
-                            }
-                        }
-                        _ => {}
-                    },
+                    }
                     Err(e) => {
                         yield Err(classify_anthropic_error(&e));
                         break;
@@ -846,5 +845,28 @@ mod tests {
         let err = mixtape_anthropic_sdk::AnthropicError::Other("Unknown error".into());
         let provider_err = classify_anthropic_error(&err);
         assert!(matches!(provider_err, ProviderError::Other(_)));
+    }
+
+    #[test]
+    fn thinking_mode_and_effort_reach_the_request() {
+        let provider = AnthropicProvider::new("fixture", crate::ClaudeOpus5_6).unwrap();
+        assert!(provider.binds_thinking_to_history());
+        let params = provider
+            .clone()
+            .with_adaptive_thinking()
+            .with_thinking_effort("xhigh")
+            .build_params(vec![], vec![], None);
+        let json = serde_json::to_value(&params).unwrap();
+        assert_eq!(json["model"], "claude-opus-5-6");
+        assert_eq!(json["thinking"], serde_json::json!({"type": "adaptive"}));
+        assert_eq!(json["output_config"]["effort"], "xhigh");
+
+        let params = provider.build_params(vec![], vec![], None);
+        let json = serde_json::to_value(&params).unwrap();
+        assert!(json.get("thinking").is_none());
+        assert!(json.get("output_config").is_none());
+
+        let haiku = AnthropicProvider::new("fixture", crate::ClaudeHaiku4_5).unwrap();
+        assert!(!haiku.binds_thinking_to_history());
     }
 }

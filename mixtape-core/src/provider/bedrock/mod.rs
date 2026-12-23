@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod cancellation_tests;
 mod chat_completions;
+mod claude;
 mod controls;
 mod conversion;
 mod openai_controls;
@@ -349,6 +350,7 @@ fn build_additional_model_fields(
             ThinkingConfig::Enabled { budget_tokens } => {
                 serde_json::json!({"type": "enabled", "budget_tokens": budget_tokens})
             }
+            ThinkingConfig::Adaptive => serde_json::json!({"type": "adaptive"}),
             ThinkingConfig::Disabled => serde_json::json!({"type": "disabled"}),
         };
         fields.insert("thinking".to_owned(), json_to_document(&value));
@@ -367,9 +369,9 @@ fn build_additional_model_fields(
 /// Create one by passing a model that implements `BedrockModel`:
 ///
 /// ```ignore
-/// use mixtape_core::{BedrockProvider, ClaudeSonnet4_5};
+/// use mixtape_core::{BedrockProvider, ClaudeSonnet5_6};
 ///
-/// let provider = BedrockProvider::new(ClaudeSonnet4_5).await;
+/// let provider = BedrockProvider::new(ClaudeSonnet5_6).await;
 /// ```
 pub struct BedrockProvider {
     client: Arc<dyn BedrockClient>,
@@ -400,6 +402,11 @@ impl BedrockProvider {
         self.inference_target
             .clone()
             .unwrap_or_else(|| self.inference_profile.apply_to(&self.base_model_id))
+    }
+
+    /// Base model ID without a routing prefix. Opaque ARNs are left unresolved.
+    fn known_model_id(&self) -> &str {
+        crate::model::strip_routing_prefix(&self.base_model_id)
     }
 }
 
@@ -441,10 +448,10 @@ impl BedrockProvider {
     /// # Example
     ///
     /// ```ignore
-    /// use mixtape_core::{BedrockProvider, ClaudeSonnet4_5, NovaMicro};
+    /// use mixtape_core::{BedrockProvider, ClaudeSonnet5_6, NovaMicro};
     ///
     /// // Claude 4.5 automatically uses Global inference profile
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await?;
+    /// let provider = BedrockProvider::new(ClaudeSonnet5_6).await?;
     ///
     /// // Nova Micro uses single-region (no inference profile)
     /// let provider = BedrockProvider::new(NovaMicro).await?;
@@ -538,14 +545,14 @@ impl BedrockProvider {
     /// # Example
     ///
     /// ```ignore
-    /// use mixtape_core::{BedrockProvider, ClaudeSonnet4_5, InferenceProfile};
+    /// use mixtape_core::{BedrockProvider, ClaudeSonnet5_6, InferenceProfile};
     ///
     /// // Use US inference profile for US data residency
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await
+    /// let provider = BedrockProvider::new(ClaudeSonnet5_6).await
     ///     .with_inference_profile(InferenceProfile::US);
     ///
     /// // Or use EU for European data residency
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await
+    /// let provider = BedrockProvider::new(ClaudeSonnet5_6).await
     ///     .with_inference_profile(InferenceProfile::EU);
     /// ```
     pub fn with_inference_profile(mut self, profile: InferenceProfile) -> Self {
@@ -567,10 +574,7 @@ impl BedrockProvider {
             self.max_context_tokens,
             self.max_output_tokens,
         )?;
-        let qualified_model = ["us.", "eu.", "apac.", "au.", "in.", "jp.", "global."]
-            .iter()
-            .find_map(|prefix| target.strip_prefix(prefix))
-            .unwrap_or(&target);
+        let qualified_model = crate::model::strip_routing_prefix(&target);
         let base = crate::models::bedrock_model_descriptor(&self.base_model_id)
             .map(|model| model.model_id)
             .unwrap_or(&self.base_model_id);
@@ -640,7 +644,7 @@ impl BedrockProvider {
     ///
     /// # Example
     /// ```ignore
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await
+    /// let provider = BedrockProvider::new(ClaudeHaiku4_5).await
     ///     .with_thinking(4096);
     /// ```
     pub fn with_thinking(mut self, budget_tokens: u32) -> Self {
@@ -725,7 +729,7 @@ impl BedrockProvider {
         }
         let model_id = descriptor
             .map(|value| value.model_id)
-            .unwrap_or(&self.base_model_id);
+            .unwrap_or_else(|| self.known_model_id());
         controls::validate(
             model_id,
             &self.prompt_cache,
@@ -733,39 +737,42 @@ impl BedrockProvider {
             self.output_schema.as_ref(),
             thinking,
         )?;
-        if model_id == "anthropic.claude-opus-5-5"
-            && (self.temperature.is_some()
-                || self.top_p.is_some()
-                || ["temperature", "top_p", "top_k"]
-                    .iter()
-                    .any(|key| fields.get(key).is_some()))
-        {
-            return Err(invalid(
-                "Opus 5.5 requires omitting temperature, top_p, and top_k; use thinking effort instead",
-            ));
-        }
-        if model_id == "anthropic.claude-opus-4-7"
-            && (self.temperature.is_some() || self.top_p.is_some() || fields.get("top_k").is_some())
-        {
-            return Err(invalid(
-                "Opus 4.7 does not accept temperature, top_p, or top_k",
-            ));
-        }
-        if model_id.starts_with("anthropic.claude-fable-") {
-            if fields.get("top_k").is_some() || self.temperature.is_some_and(|value| value != 1.0) {
-                return Err(invalid(
-                    "Fable requires temperature 1 or omitted and does not accept top_k",
-                ));
-            }
-            if let Some(top_p) = self.top_p {
-                let supported = if model_id == "anthropic.claude-fable-5-1" {
-                    top_p == 0.99 && self.temperature.is_none()
-                } else {
-                    (0.99..1.0).contains(&top_p)
-                };
-                if !supported {
-                    return Err(invalid("Unsupported Fable sampling combination"));
+        let contract = claude::contract(model_id);
+        if let Some(contract) = contract {
+            // Custom fields reach the model too, so check them with the builder values.
+            let top_k = fields.get("top_k").is_some();
+            let temperature = match fields.get("temperature") {
+                Some(value) => Some(value.as_f64().unwrap_or(f64::NAN)),
+                None => self.temperature.map(f64::from),
+            };
+            let top_p = match fields.get("top_p") {
+                Some(value) => Some(value.as_f64().unwrap_or(f64::NAN)),
+                None => self.top_p.map(f64::from),
+            };
+            let near_default = |value: f64| value as f32 == 0.99;
+            let supported = match contract.sampling {
+                claude::Sampling::Free => true,
+                claude::Sampling::Omit => !top_k && temperature.is_none() && top_p.is_none(),
+                claude::Sampling::NearDefault => {
+                    !top_k
+                        && temperature.is_none_or(|value| value == 1.0)
+                        && top_p
+                            .is_none_or(|value| near_default(value) || (0.99..1.0).contains(&value))
                 }
+                claude::Sampling::OneDefault => {
+                    !top_k
+                        && match (temperature, top_p) {
+                            (None, None) => true,
+                            (Some(value), None) => value == 1.0,
+                            (None, Some(value)) => near_default(value),
+                            (Some(_), Some(_)) => false,
+                        }
+                }
+            };
+            if !supported {
+                return Err(invalid(
+                    "This model does not accept these temperature, top_p, or top_k values; omit them and use thinking effort instead",
+                ));
             }
         }
         if thinking.is_none()
@@ -787,51 +794,44 @@ impl BedrockProvider {
             ),
             None => None,
         };
-        let adaptive = matches!(
-            model_id,
-            "anthropic.claude-opus-5"
-                | "anthropic.claude-opus-5-5"
-                | "anthropic.claude-sonnet-5"
-                | "anthropic.claude-opus-4-7"
-                | "anthropic.claude-opus-4-6-v1"
-                | "anthropic.claude-sonnet-4-6"
-                | "anthropic.claude-fable-5"
-                | "anthropic.claude-fable-5-1"
-        );
-        let adaptive_only = model_id == "anthropic.claude-opus-5-5"
-            || model_id.starts_with("anthropic.claude-fable-");
-        let manual = matches!(
-            model_id,
-            "anthropic.claude-3-7-sonnet-20250219-v1:0"
-                | "anthropic.claude-opus-4-20250514-v1:0"
-                | "anthropic.claude-opus-4-1-20250805-v1:0"
-                | "anthropic.claude-opus-4-5-20251101-v1:0"
-                | "anthropic.claude-opus-4-6-v1"
-                | "anthropic.claude-sonnet-4-20250514-v1:0"
-                | "anthropic.claude-sonnet-4-5-20250929-v1:0"
-                | "anthropic.claude-sonnet-4-6"
-                | "anthropic.claude-haiku-4-5-20251001-v1:0"
-        );
-        // Opus 4.8 disabled thinking is live-verified separately; do not infer
-        // adaptive thinking, manual budgets or effort levels from that result.
-        let verified_disabled = model_id == "anthropic.claude-opus-4-8" && mode == Some("disabled");
-        if mode.is_some() && !adaptive && !manual && !verified_disabled {
+        let Some(contract) = contract else {
             return Err(invalid("Thinking controls are not verified for this model"));
-        }
+        };
+        let effort = match output_config.and_then(|value| value.get("effort")) {
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| invalid("Effort must be a string"))?,
+            ),
+            None => None,
+        };
+        let above_high = matches!(effort, Some("xhigh" | "max"));
         match mode {
-            Some("adaptive") if !adaptive => {
+            Some("adaptive") if !contract.adaptive => {
                 return Err(invalid("Adaptive thinking is not verified for this model"))
             }
-            Some("disabled") if adaptive_only => {
+            Some("disabled") if contract.thinking_off == claude::ThinkingOff::Rejected => {
                 return Err(invalid("This model does not support disabling thinking"))
             }
+            Some("disabled")
+                if above_high && contract.thinking_off == claude::ThinkingOff::UpToHighEffort =>
+            {
+                return Err(invalid(
+                    "Effort cannot exceed high on this model when thinking is disabled",
+                ))
+            }
+            Some("between_tools") if !contract.between_tools => {
+                return Err(invalid(
+                    "This model does not support between_tools thinking",
+                ))
+            }
+            Some("between_tools") if above_high => {
+                return Err(invalid(
+                    "Effort cannot exceed high with between_tools thinking",
+                ))
+            }
             Some("enabled") => {
-                if adaptive
-                    && !matches!(
-                        model_id,
-                        "anthropic.claude-opus-4-6-v1" | "anthropic.claude-sonnet-4-6"
-                    )
-                {
+                if !contract.manual_budget {
                     return Err(invalid(
                         "This model does not support manual thinking budgets",
                     ));
@@ -846,60 +846,26 @@ impl BedrockProvider {
                     ));
                 }
             }
-            Some("adaptive" | "disabled") | None => {}
+            Some("adaptive" | "disabled" | "between_tools") | None => {}
             Some(_) => return Err(invalid("Unknown thinking mode")),
         }
-        if matches!(mode, Some("adaptive" | "disabled"))
+        if matches!(mode, Some("adaptive" | "disabled" | "between_tools"))
             && thinking.is_some_and(|value| value.get("budget_tokens").is_some())
         {
-            return Err(invalid(
-                "Adaptive and disabled thinking do not accept budget_tokens",
-            ));
+            return Err(invalid("Only manual thinking accepts budget_tokens"));
         }
         if thinking.is_some_and(|value| value.get("effort").is_some()) {
             return Err(invalid("Effort belongs in output_config, not thinking"));
         }
-        if let Some(effort) = output_config.and_then(|value| value.get("effort")) {
-            let effort = effort
-                .as_str()
-                .ok_or_else(|| invalid("Effort must be a string"))?;
-            let supported = match effort {
-                "low" | "medium" | "high" => {
-                    adaptive || model_id == "anthropic.claude-opus-4-5-20251101-v1:0"
-                }
-                "xhigh" => matches!(
-                    model_id,
-                    "anthropic.claude-opus-5"
-                        | "anthropic.claude-opus-5-5"
-                        | "anthropic.claude-opus-4-6-v1"
-                        | "anthropic.claude-fable-5-1"
-                ),
-                "max" => matches!(
-                    model_id,
-                    "anthropic.claude-opus-5"
-                        | "anthropic.claude-opus-5-5"
-                        | "anthropic.claude-opus-4-6-v1"
-                        | "anthropic.claude-sonnet-4-6"
-                        | "anthropic.claude-fable-5-1"
-                ),
-                _ => false,
-            };
-            if !supported {
-                return Err(invalid("Effort level is not verified for this model"));
-            }
-            if model_id == "anthropic.claude-opus-5"
-                && mode == Some("disabled")
-                && matches!(effort, "xhigh" | "max")
-            {
-                return Err(invalid(
-                    "Opus 5 effort cannot exceed high when thinking is disabled",
-                ));
-            }
+        if effort.is_some_and(|effort| !contract.efforts.contains(&effort)) {
+            return Err(invalid("Effort level is not verified for this model"));
         }
         Ok(())
     }
 
     /// Enable 1M token context window for Claude Sonnet 4/4.5 (relies on Anthropic beta feature)
+    ///
+    /// Claude 4.6 and later (except Haiku 4.5) already have a 1M window without this.
     ///
     /// Expands the context window from 200K to 1 million tokens.
     ///
@@ -1004,7 +970,7 @@ impl BedrockProvider {
     ///
     /// # Example
     /// ```ignore
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await
+    /// let provider = BedrockProvider::new(ClaudeSonnet5_6).await
     ///     .with_retry_callback(|info| {
     ///         eprintln!("⚠ Retry {}/{} in {:?}: {}",
     ///             info.attempt, info.max_attempts, info.delay, info.error);
@@ -1050,14 +1016,13 @@ impl BedrockProvider {
         tools: Vec<BedrockTool>,
         system_prompt: Option<String>,
     ) -> Result<ConverseRequest, ProviderError> {
-        if crate::models::bedrock_model_descriptor(&self.base_model_id)
-            .is_some_and(|model| model.model_id == "anthropic.claude-opus-5-5")
+        if claude::contract(self.known_model_id()).is_some_and(|contract| !contract.prefill)
             && messages.last().is_some_and(|message| {
                 message.role() == &aws_sdk_bedrockruntime::types::ConversationRole::Assistant
             })
         {
             return Err(ProviderError::Configuration(
-                "Opus 5.5 does not support assistant prefill; end the request with a user message or tool result".into(),
+                "This model does not support assistant prefill; end the request with a user message or tool result".into(),
             ));
         }
         let mut request = ConverseRequest {
@@ -1091,6 +1056,10 @@ impl BedrockProvider {
 impl ModelProvider for BedrockProvider {
     fn name(&self) -> &str {
         &self.model_name
+    }
+
+    fn binds_thinking_to_history(&self) -> bool {
+        crate::provider::claude_binds_thinking(self.known_model_id())
     }
 
     fn max_context_tokens(&self) -> usize {
@@ -1236,7 +1205,7 @@ mod tests {
 
     use super::*;
     use crate::model::Model;
-    use crate::models::{ClaudeSonnet4_5, NovaMicro};
+    use crate::models::{ClaudeSonnet5_6, NovaMicro};
     use std::sync::Mutex;
 
     /// Test model for unit tests
@@ -1377,9 +1346,9 @@ mod tests {
     #[test]
     fn test_name_from_model() {
         let client = TestBedrockClient::new();
-        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet4_5);
+        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet5_6);
 
-        assert_eq!(provider.name(), "Claude Sonnet 4.5");
+        assert_eq!(provider.name(), "Claude Sonnet 5.6");
     }
 
     #[test]
@@ -1683,8 +1652,8 @@ mod tests {
     #[test]
     fn test_provider_uses_model_default_inference_profile() {
         let client = TestBedrockClient::new();
-        // ClaudeSonnet4_5 should get Global profile automatically
-        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet4_5);
+        // ClaudeSonnet5_6 should get Global profile automatically
+        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet5_6);
         assert_eq!(provider.inference_profile, InferenceProfile::Global);
     }
 
@@ -1738,7 +1707,7 @@ mod tests {
     #[test]
     fn test_builder_override_inference_profile() {
         let client = TestBedrockClient::new();
-        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet4_5)
+        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet5_6)
             .with_inference_profile(InferenceProfile::US);
 
         assert_eq!(provider.inference_profile, InferenceProfile::US);
@@ -1795,11 +1764,11 @@ mod tests {
     #[test]
     fn test_effective_model_id_with_global_profile() {
         let client = TestBedrockClient::new();
-        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet4_5);
+        let provider = BedrockProvider::with_bedrock_client(Arc::new(client), ClaudeSonnet5_6);
 
-        // ClaudeSonnet4_5 uses Global profile, so ID should be wrapped
+        // ClaudeSonnet5_6 uses Global profile, so ID should be wrapped
         let effective_id = provider.effective_model_id();
-        assert!(effective_id.contains(ClaudeSonnet4_5.bedrock_id()));
+        assert!(effective_id.contains(ClaudeSonnet5_6.bedrock_id()));
     }
 
     // ===== Additional Error Classification Tests =====
@@ -1923,7 +1892,7 @@ mod tests {
     }
 
     #[test]
-    fn opus48_accepts_verified_disabled_thinking_only() {
+    fn opus48_accepts_adaptive_or_disabled_thinking_without_a_budget() {
         let provider = configured("us.anthropic.claude-opus-4-8");
         let disabled = provider.clone().with_disabled_thinking();
         assert!(disabled.validate_configuration().is_ok());
@@ -1940,10 +1909,11 @@ mod tests {
         assert!(provider
             .clone()
             .with_adaptive_thinking()
+            .with_thinking_effort("xhigh")
             .validate_configuration()
-            .is_err());
+            .is_ok());
         assert!(provider
-            .with_thinking_effort("high")
+            .with_thinking(2048)
             .validate_configuration()
             .is_err());
     }
@@ -2048,6 +2018,23 @@ mod tests {
         }
         assert_eq!(*client.converse_call_count.lock().unwrap(), 0);
         assert_eq!(*client.stream_call_count.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn only_models_that_check_history_ask_for_thinking_to_be_dropped() {
+        for (model, bound) in [
+            ("us.anthropic.claude-opus-5-6", true),
+            ("ca.anthropic.claude-haiku-5-5", true),
+            ("us.anthropic.claude-opus-5", false),
+            ("us.anthropic.claude-haiku-4-5-20251001-v1:0", false),
+            ("openai.gpt-6-sol", false),
+        ] {
+            assert_eq!(
+                configured(model).binds_thinking_to_history(),
+                bound,
+                "{model}"
+            );
+        }
     }
 
     #[test]

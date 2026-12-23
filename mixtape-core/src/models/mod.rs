@@ -54,6 +54,10 @@ pub use qwen::*;
 /// - `BedrockModel` trait (always)
 /// - `AnthropicModel` trait (if `anthropic_id` is provided)
 ///
+/// Attributes before the name are applied to the struct. Mark a model
+/// `#[deprecated]` once a provider that offered it has retired it, and keep the
+/// struct so existing code still compiles.
+///
 /// Optional fields:
 /// - `anthropic_id` - Anthropic API model ID (enables AnthropicModel trait)
 /// - `default_inference_profile` - Default inference profile for Bedrock (e.g., Global)
@@ -73,6 +77,7 @@ macro_rules! define_model {
         #[derive(Debug, Clone, Copy, Default)]
         pub struct $name;
 
+        #[allow(deprecated)]
         impl $crate::model::Model for $name {
             fn name(&self) -> &'static str {
                 $display_name
@@ -92,6 +97,7 @@ macro_rules! define_model {
             }
         }
 
+        #[allow(deprecated)]
         impl $crate::model::BedrockModel for $name {
             fn bedrock_id(&self) -> &'static str {
                 $bedrock_id
@@ -101,6 +107,7 @@ macro_rules! define_model {
         }
 
         $(
+            #[allow(deprecated)]
             impl $crate::model::AnthropicModel for $name {
                 fn anthropic_id(&self) -> &'static str {
                     $anthropic_id
@@ -130,18 +137,18 @@ mod tests {
 
     #[test]
     fn test_claude_implements_both_traits() {
-        let model = ClaudeSonnet4_5;
+        let model = ClaudeSonnet5_6;
 
         // Model trait
-        assert_eq!(model.name(), "Claude Sonnet 4.5");
-        assert_eq!(model.max_context_tokens(), 200_000);
-        assert_eq!(model.max_output_tokens(), 64_000);
+        assert_eq!(model.name(), "Claude Sonnet 5.6");
+        assert_eq!(model.max_context_tokens(), 1_000_000);
+        assert_eq!(model.max_output_tokens(), 128_000);
 
         // BedrockModel trait
-        assert!(model.bedrock_id().contains("claude-sonnet-4-5"));
+        assert!(model.bedrock_id().contains("claude-sonnet-5-6"));
 
         // AnthropicModel trait
-        assert!(model.anthropic_id().contains("claude-sonnet-4-5"));
+        assert!(model.anthropic_id().contains("claude-sonnet-5-6"));
     }
 
     #[test]
@@ -159,15 +166,28 @@ mod tests {
 
     #[test]
     fn test_models_are_copy() {
-        let model = ClaudeSonnet4_5;
+        let model = ClaudeSonnet5_6;
         let copy = model;
         assert_eq!(model.name(), copy.name());
     }
 
     #[test]
+    #[allow(deprecated)] // Retired models must keep working for existing callers.
     fn test_model_ids_are_valid() {
         // Verify model ID format (no spaces, valid characters)
         let models: Vec<&dyn BedrockModel> = vec![
+            &ClaudeOpus5_6,
+            &ClaudeSonnet5_6,
+            &ClaudeHaiku5_5,
+            &ClaudeFable5_2,
+            &ClaudeFable5_1,
+            &ClaudeFable5,
+            &ClaudeOpus5_5,
+            &ClaudeSonnet5_5,
+            &ClaudeOpus5,
+            &ClaudeSonnet5,
+            &ClaudeOpus4_8,
+            &ClaudeOpus4_7,
             &Claude3_7Sonnet,
             &ClaudeOpus4,
             &ClaudeSonnet4,
@@ -238,11 +258,23 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)] // Retired models must keep working for existing callers.
     fn test_global_inference_profile_models() {
         // Models that require Global inference profile should return it
         let global_models: Vec<&dyn BedrockModel> = vec![
+            &ClaudeOpus5_6,
+            &ClaudeSonnet5_6,
+            &ClaudeHaiku5_5,
+            &ClaudeFable5_2,
+            &ClaudeFable5_1,
+            &ClaudeFable5,
+            &ClaudeOpus5_5,
+            &ClaudeSonnet5_5,
+            &ClaudeOpus5,
+            &ClaudeSonnet5,
+            &ClaudeOpus4_8,
+            &ClaudeOpus4_7,
             &ClaudeOpus4,
-            &ClaudeOpus4_1,
             &ClaudeOpus4_5,
             &ClaudeOpus4_6,
             &ClaudeSonnet4,
@@ -264,6 +296,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)] // Retired models must keep working for existing callers.
     fn test_default_inference_profile_models() {
         // Models without an explicit profile should return None (the default)
         let default_models: Vec<&dyn BedrockModel> = vec![
@@ -286,5 +319,45 @@ mod tests {
                 model.bedrock_id()
             );
         }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn opus_4_1_uses_the_only_profile_bedrock_offers() {
+        assert_eq!(
+            ClaudeOpus4_1.default_inference_profile(),
+            InferenceProfile::US
+        );
+    }
+
+    #[test]
+    fn current_claude_ids_and_limits_match_the_provider_docs() {
+        macro_rules! check {
+            ($($model:ident => $id:literal),+ $(,)?) => {$(
+                assert_eq!($model.anthropic_id(), $id);
+                assert_eq!($model.bedrock_id(), concat!("anthropic.", $id));
+                assert_eq!($model.max_context_tokens(), 1_000_000);
+                assert_eq!($model.max_output_tokens(), 128_000);
+                let entry = bedrock_model_descriptor($model.bedrock_id()).unwrap();
+                assert_eq!(entry.context_window_label, "1M");
+                assert_eq!(entry.max_output_label, Some("128K"));
+            )+};
+        }
+        check!(
+            ClaudeOpus5_6 => "claude-opus-5-6",
+            ClaudeSonnet5_6 => "claude-sonnet-5-6",
+            ClaudeHaiku5_5 => "claude-haiku-5-5",
+            ClaudeFable5_2 => "claude-fable-5-2",
+            ClaudeFable5_1 => "claude-fable-5-1",
+            ClaudeFable5 => "claude-fable-5",
+            ClaudeOpus5_5 => "claude-opus-5-5",
+            ClaudeSonnet5_5 => "claude-sonnet-5-5",
+            ClaudeOpus5 => "claude-opus-5",
+            ClaudeSonnet5 => "claude-sonnet-5",
+            ClaudeOpus4_8 => "claude-opus-4-8",
+            ClaudeOpus4_7 => "claude-opus-4-7",
+        );
+        assert_eq!(ClaudeOpus4_6.max_context_tokens(), 1_000_000);
+        assert_eq!(ClaudeSonnet4_6.max_context_tokens(), 1_000_000);
     }
 }

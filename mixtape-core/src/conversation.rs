@@ -17,7 +17,7 @@
 //! - [`SimpleConversationManager`] - Keeps last N messages. May fail if N is too large.
 //! - [`NoOpConversationManager`] - Pass-through, no truncation. Fails on overflow.
 
-use crate::types::Message;
+use crate::types::{ContentBlock, Message};
 
 /// Context limits for message selection
 ///
@@ -110,6 +110,26 @@ pub trait ConversationManager: Send + Sync {
             },
         }
     }
+}
+
+/// Remove every thinking block, keeping text, tool calls and tool results.
+///
+/// Used after history was shortened for models that check thinking against the
+/// messages before it. Dropping all of it is valid; keeping some may not be.
+pub(crate) fn without_thinking(messages: Vec<Message>) -> Vec<Message> {
+    messages
+        .into_iter()
+        .filter_map(|mut message| {
+            message.content.retain(|block| {
+                !matches!(
+                    block,
+                    ContentBlock::Thinking { .. } | ContentBlock::RedactedThinking { .. }
+                )
+            });
+            // An empty message is not a valid turn.
+            (!message.content.is_empty()).then_some(message)
+        })
+        .collect()
 }
 
 /// Sliding window conversation manager (default)

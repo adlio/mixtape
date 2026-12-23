@@ -135,7 +135,7 @@ impl AgentBuilder {
     ///
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .build()
     ///     .await?;
     /// ```
@@ -156,7 +156,7 @@ impl AgentBuilder {
     ///
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .anthropic(ClaudeSonnet4_5, "sk-ant-...")
+    ///     .anthropic(ClaudeSonnet5_6, "sk-ant-...")
     ///     .build()
     ///     .await?;
     /// ```
@@ -184,7 +184,7 @@ impl AgentBuilder {
     ///
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .anthropic_from_env(ClaudeSonnet4_5)
+    ///     .anthropic_from_env(ClaudeSonnet5_6)
     ///     .build()
     ///     .await?;
     /// ```
@@ -207,7 +207,7 @@ impl AgentBuilder {
     /// # Example
     ///
     /// ```ignore
-    /// let provider = BedrockProvider::new(ClaudeSonnet4_5).await
+    /// let provider = BedrockProvider::new(ClaudeSonnet5_6).await
     ///     .with_max_retries(5)
     ///     .with_inference_profile(InferenceProfile::US);
     ///
@@ -357,7 +357,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_context("# Project Rules\nAlways use async/await.")
     ///     .build()
     ///     .await?;
@@ -384,7 +384,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_context_file("~/.config/myagent/rules.md")
     ///     .build()
     ///     .await?;
@@ -405,7 +405,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_optional_context_file("AGENTS.md")
     ///     .build()
     ///     .await?;
@@ -426,7 +426,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_context_files(["rules.md", "examples.md"])
     ///     .build()
     ///     .await?;
@@ -447,7 +447,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_optional_context_files(["AGENTS.md", "agents.md", "CLAUDE.md"])
     ///     .build()
     ///     .await?;
@@ -473,7 +473,7 @@ impl AgentBuilder {
     /// # Example
     /// ```ignore
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .add_context_files_glob("$CWD/.context/*.md")
     ///     .build()
     ///     .await?;
@@ -492,7 +492,7 @@ impl AgentBuilder {
     /// use mixtape_core::ContextConfig;
     ///
     /// let agent = Agent::builder()
-    ///     .bedrock(ClaudeSonnet4_5)
+    ///     .bedrock(ClaudeSonnet5_6)
     ///     .with_context_config(ContextConfig {
     ///         max_file_size: 512 * 1024,       // 512KB per file
     ///         max_total_size: 2 * 1024 * 1024, // 2MB total

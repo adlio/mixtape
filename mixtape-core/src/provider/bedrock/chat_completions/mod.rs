@@ -147,10 +147,7 @@ impl BedrockChatCompletionsProvider {
         let base = bedrock_model_descriptor(&self.base_model_id)
             .map(|model| model.model_id)
             .unwrap_or(&self.base_model_id);
-        let target_base = ["us.", "eu.", "apac.", "au.", "in.", "jp.", "global."]
-            .iter()
-            .find_map(|prefix| target.strip_prefix(prefix))
-            .unwrap_or(&target);
+        let target_base = crate::model::strip_routing_prefix(&target);
         if !target.starts_with("arn:") && target_base != base {
             return Err(invalid("Inference target names a different model"));
         }
@@ -266,7 +263,7 @@ impl BedrockChatCompletionsProvider {
             let base = bedrock_model_descriptor(&self.base_model_id)
                 .map(|model| model.model_id)
                 .unwrap_or(&self.base_model_id);
-            if base != "moonshotai.kimi-k3" || !matches!(effort.as_str(), "low" | "high" | "max") {
+            if !super::openai_controls::efforts(base).contains(&effort.as_str()) {
                 return Err(invalid(
                     "Reasoning effort is not verified for this model/value",
                 ));

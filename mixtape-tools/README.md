@@ -5,13 +5,13 @@ Ready-to-use tools for mixtape agents. Seventeen tools across five categories: f
 ## Quick Start
 
 ```rust
-use mixtape_core::{Agent, ClaudeSonnet4_5};
+use mixtape_core::{Agent, ClaudeSonnet5_6};
 use mixtape_tools::filesystem::*;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let agent = Agent::builder()
-        .bedrock(ClaudeSonnet4_5)
+        .bedrock(ClaudeSonnet5_6)
         .add_tool(ReadFileTool::new())
         .add_tool(ListDirectoryTool::new())
         .build()
@@ -32,14 +32,14 @@ use mixtape_tools::{read_only_filesystem_tools, all_filesystem_tools, all_proces
 
 // Read-only filesystem agent
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .add_tools(read_only_filesystem_tools())
     .build()
     .await?;
 
 // Full filesystem access
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4_5)
+    .bedrock(ClaudeSonnet5_6)
     .add_tools(all_filesystem_tools())
     .add_tools(all_process_tools())
     .build()

@@ -32,7 +32,7 @@
 //!     let server = MixtapeAcpBuilder::new("my-agent", "0.1.0")
 //!         .with_agent_factory(|| async {
 //!             Agent::builder()
-//!                 // .bedrock(ClaudeSonnet4)
+//!                 // .bedrock(ClaudeSonnet5_6)
 //!                 .build()
 //!                 .await
 //!         })

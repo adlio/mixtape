@@ -1,4 +1,4 @@
-use mixtape_core::{BedrockModel, ClaudeSonnet4_5, InferenceProfile, Model, RuntimeBedrockModel};
+use mixtape_core::{BedrockModel, ClaudeSonnet5_6, InferenceProfile, Model, RuntimeBedrockModel};
 
 #[test]
 fn runtime_model_owns_configuration_strings() {
@@ -55,13 +55,13 @@ fn invalid_configuration_fails_without_an_api_call() {
 
 #[test]
 fn typed_models_keep_their_existing_ids_and_profile_defaults() {
-    assert_eq!(ClaudeSonnet4_5.name(), "Claude Sonnet 4.5");
+    assert_eq!(ClaudeSonnet5_6.name(), "Claude Sonnet 5.6");
     assert_eq!(
-        ClaudeSonnet4_5.default_inference_profile(),
+        ClaudeSonnet5_6.default_inference_profile(),
         InferenceProfile::Global
     );
     assert_eq!(
-        InferenceProfile::US.apply_to(ClaudeSonnet4_5.bedrock_id()),
-        "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+        InferenceProfile::US.apply_to(ClaudeSonnet5_6.bedrock_id()),
+        "us.anthropic.claude-sonnet-5-6"
     );
 }

@@ -10,14 +10,14 @@ use mixtape_tools::sqlite;
 
 // Read-only agent
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4)
+    .bedrock(ClaudeSonnet5_6)
     .add_tools(sqlite::read_only_tools())
     .build()
     .await?;
 
 // Full access agent
 let agent = Agent::builder()
-    .bedrock(ClaudeSonnet4)
+    .bedrock(ClaudeSonnet5_6)
     .add_tools(sqlite::all_tools())
     .build()
     .await?;

@@ -397,12 +397,12 @@ async fn invalid_configuration_and_lossy_replay_never_dispatch() {
         .is_err());
     assert!(provider
         .clone()
-        .with_reasoning_effort("medium")
+        .with_reasoning_effort("minimal")
         .validate_configuration()
         .is_err());
     assert!(provider
         .clone()
-        .with_reasoning_effort("low")
+        .with_reasoning_effort("medium")
         .validate_configuration()
         .is_ok());
     for block in [

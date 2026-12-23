@@ -94,13 +94,13 @@ pub enum ProviderError {
 ///
 /// ```ignore
 /// let agent = Agent::builder()
-///     .bedrock(ClaudeSonnet4_5)
+///     .bedrock(ClaudeSonnet5_6)
 ///     .build()
 ///     .await?;
 /// ```
 #[async_trait::async_trait]
 pub trait ModelProvider: Send + Sync {
-    /// Get the model name for display (e.g., "Claude Sonnet 4.5")
+    /// Get the model name for display (e.g., "Claude Sonnet 5.6")
     fn name(&self) -> &str;
 
     /// Maximum input context tokens for this model
@@ -127,6 +127,16 @@ pub trait ModelProvider: Send + Sync {
             }
         }
         total
+    }
+
+    /// Whether the model rejects thinking blocks once earlier history changes
+    ///
+    /// Claude 5.5 and later, and Fable 5.1 and later, sign each thinking block
+    /// against everything before it. When a conversation manager drops older
+    /// messages, the agent removes thinking from the ones it keeps for these
+    /// models, because replaying it can fail the request.
+    fn binds_thinking_to_history(&self) -> bool {
+        false
     }
 
     /// Send a request to the model and get a response
@@ -180,6 +190,23 @@ pub trait ModelProvider: Send + Sync {
     }
 }
 
+/// Claude models that check replayed thinking against the preceding history.
+/// Accepts an Anthropic model ID or a Bedrock base model ID.
+/// See <https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks>.
+#[cfg(any(feature = "anthropic", feature = "bedrock"))]
+pub(crate) fn claude_binds_thinking(model_id: &str) -> bool {
+    matches!(
+        model_id.strip_prefix("anthropic.").unwrap_or(model_id),
+        "claude-fable-5-2"
+            | "claude-fable-5-1"
+            | "claude-opus-5-6"
+            | "claude-opus-5-5"
+            | "claude-sonnet-5-6"
+            | "claude-sonnet-5-5"
+            | "claude-haiku-5-5"
+    )
+}
+
 // Implement ModelProvider for Arc<dyn ModelProvider> to support dynamic dispatch
 #[async_trait::async_trait]
 impl ModelProvider for std::sync::Arc<dyn ModelProvider> {
@@ -193,6 +220,10 @@ impl ModelProvider for std::sync::Arc<dyn ModelProvider> {
 
     fn max_output_tokens(&self) -> usize {
         (**self).max_output_tokens()
+    }
+
+    fn binds_thinking_to_history(&self) -> bool {
+        (**self).binds_thinking_to_history()
     }
 
     fn estimate_token_count(&self, text: &str) -> usize {

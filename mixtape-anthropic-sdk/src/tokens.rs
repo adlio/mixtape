@@ -14,7 +14,7 @@
 //! let client = Anthropic::from_env()?;
 //!
 //! let params = CountTokensParams {
-//!     model: "claude-sonnet-4-20250514".to_string(),
+//!     model: "claude-sonnet-5-6".to_string(),
 //!     messages: vec![MessageParam::user("Hello!")],
 //!     system: None,
 //!     tools: None,
@@ -56,7 +56,7 @@ impl CountTokensParams {
     /// ```
     /// use mixtape_anthropic_sdk::{CountTokensParams, MessageParam};
     ///
-    /// let params = CountTokensParams::builder("claude-sonnet-4-20250514")
+    /// let params = CountTokensParams::builder("claude-sonnet-5-6")
     ///     .messages(vec![MessageParam::user("Hello!")])
     ///     .system("You are helpful")
     ///     .build();
@@ -154,14 +154,14 @@ mod tests {
     #[test]
     fn test_count_tokens_params_serialization() {
         let params = CountTokensParams {
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             messages: vec![MessageParam::user("Hello")],
             system: Some("Be helpful".to_string()),
             tools: None,
         };
 
         let json = serde_json::to_string(&params).unwrap();
-        assert!(json.contains("\"model\":\"claude-sonnet-4-20250514\""));
+        assert!(json.contains("\"model\":\"claude-sonnet-5-6\""));
         assert!(json.contains("\"system\":\"Be helpful\""));
     }
 
@@ -174,11 +174,11 @@ mod tests {
 
     #[test]
     fn test_builder_basic() {
-        let params = CountTokensParams::builder("claude-sonnet-4-20250514")
+        let params = CountTokensParams::builder("claude-sonnet-5-6")
             .messages(vec![MessageParam::user("Hello")])
             .build();
 
-        assert_eq!(params.model, "claude-sonnet-4-20250514");
+        assert_eq!(params.model, "claude-sonnet-5-6");
         assert_eq!(params.messages.len(), 1);
         assert!(params.system.is_none());
         assert!(params.tools.is_none());

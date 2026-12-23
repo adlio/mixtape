@@ -14,7 +14,7 @@
 //! ```
 //! use mixtape_anthropic_sdk::{MessageCreateParams, MessageParam};
 //!
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("Hello, Claude!")
 //!     .build();
 //! ```
@@ -38,7 +38,7 @@ use serde_json::Value;
 /// ```
 /// use mixtape_anthropic_sdk::{MessageCreateParams, BetaFeature};
 ///
-/// let params = MessageCreateParams::builder("claude-sonnet-4-5-20250929", 8192)
+/// let params = MessageCreateParams::builder("claude-sonnet-5-6", 8192)
 ///     .betas(vec![BetaFeature::Context1M])
 ///     .user("Analyze this large document...")
 ///     .build();
@@ -83,7 +83,7 @@ impl std::fmt::Display for BetaFeature {
 /// Parameters for creating a message
 #[derive(Debug, Clone, Serialize)]
 pub struct MessageCreateParams {
-    /// The model to use (e.g., "claude-sonnet-4-20250514")
+    /// The model to use (e.g., "claude-sonnet-5-6")
     pub model: String,
 
     /// The messages in the conversation
@@ -136,6 +136,10 @@ pub struct MessageCreateParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingConfig>,
 
+    /// Output controls, such as effort
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_config: Option<OutputConfig>,
+
     /// Beta features to enable via the `anthropic-beta` header
     ///
     /// Prefer using convenience methods like `.with_1m_context()` instead of
@@ -153,13 +157,13 @@ impl MessageCreateParams {
     /// use mixtape_anthropic_sdk::{MessageCreateParams, MessageParam};
     ///
     /// // Using convenience methods
-    /// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// let params = MessageCreateParams::builder("claude-haiku-4-5", 1024)
     ///     .user("Hello!")
     ///     .temperature(0.7)
     ///     .build();
     ///
     /// // Or with explicit messages
-    /// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     ///     .messages(vec![MessageParam::user("Hello!")])
     ///     .build();
     /// ```
@@ -180,14 +184,14 @@ impl MessageCreateParams {
 /// use mixtape_anthropic_sdk::{MessageCreateParams, MessageParam};
 ///
 /// // Using convenience methods for simple cases
-/// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+/// let params = MessageCreateParams::builder("claude-haiku-4-5", 1024)
 ///     .user("Hello!")
 ///     .system("You are a helpful assistant.")
 ///     .temperature(0.7)
 ///     .build();
 ///
 /// // Using .messages() for multiple messages
-/// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+/// let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 ///     .messages(vec![
 ///         MessageParam::user("Hello!"),
 ///         MessageParam::assistant("Hi there!"),
@@ -211,6 +215,7 @@ pub struct MessageCreateParamsBuilder {
     metadata: Option<Metadata>,
     service_tier: Option<ServiceTier>,
     thinking: Option<ThinkingConfig>,
+    output_config: Option<OutputConfig>,
     betas: Option<Vec<BetaFeature>>,
 }
 
@@ -232,6 +237,7 @@ impl MessageCreateParamsBuilder {
             metadata: None,
             service_tier: None,
             thinking: None,
+            output_config: None,
             betas: None,
         }
     }
@@ -248,7 +254,7 @@ impl MessageCreateParamsBuilder {
     /// use mixtape_anthropic_sdk::{MessageCreateParams, MessageParam};
     ///
     /// // Append multiple messages at once
-    /// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     ///     .messages(vec![
     ///         MessageParam::user("Hello!"),
     ///         MessageParam::assistant("Hi there!"),
@@ -270,7 +276,7 @@ impl MessageCreateParamsBuilder {
     /// ```
     /// use mixtape_anthropic_sdk::{MessageCreateParams, MessageParam};
     ///
-    /// let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     ///     .message(MessageParam::user("Hello!"))
     ///     .message(MessageParam::assistant("Hi!"))
     ///     .build();
@@ -360,6 +366,18 @@ impl MessageCreateParamsBuilder {
         self
     }
 
+    /// Set how much work the model puts into a response
+    ///
+    /// Levels are `low`, `medium`, `high`, `xhigh` and `max`. Which of them a
+    /// model accepts is listed at
+    /// <https://platform.claude.com/docs/en/build-with-claude/effort>.
+    pub fn effort(mut self, effort: impl Into<String>) -> Self {
+        self.output_config = Some(OutputConfig {
+            effort: Some(effort.into()),
+        });
+        self
+    }
+
     /// Enable beta features
     ///
     /// For common beta features, prefer convenience methods like `.with_1m_context()`.
@@ -369,7 +387,7 @@ impl MessageCreateParamsBuilder {
     /// ```
     /// use mixtape_anthropic_sdk::{MessageCreateParams, BetaFeature};
     ///
-    /// let params = MessageCreateParams::builder("claude-sonnet-4-5-20250929", 8192)
+    /// let params = MessageCreateParams::builder("claude-sonnet-5-6", 8192)
     ///     .betas(vec![BetaFeature::Context1M])
     ///     .user("Analyze this large document...")
     ///     .build();
@@ -422,6 +440,7 @@ impl MessageCreateParamsBuilder {
             metadata: self.metadata,
             service_tier: self.service_tier,
             thinking: self.thinking,
+            output_config: self.output_config,
             betas: self.betas,
         }
     }
@@ -855,6 +874,16 @@ pub enum StopReason {
 
     /// Model refused to respond
     Refusal,
+
+    /// The response filled the rest of the model's context window
+    ModelContextWindowExceeded,
+
+    /// The output never matched the requested schema, so it must be discarded
+    SchemaEnforcementFailed,
+
+    /// A reason this SDK version does not know about
+    #[serde(other)]
+    Unknown,
 }
 
 /// Token usage statistics
@@ -952,14 +981,49 @@ pub enum ThinkingConfig {
         /// Token budget for thinking (must be >= 1024 and < max_tokens)
         budget_tokens: u32,
     },
+    /// Let the model decide when and how much to think
+    ///
+    /// Models from Claude 4.7 onwards accept this instead of a token budget.
+    Adaptive {
+        /// Whether thinking text is returned. `None` keeps the model's default,
+        /// which is `Omitted` on Claude 4.7 and later.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        display: Option<ThinkingDisplay>,
+    },
     /// Disable extended thinking
+    ///
+    /// Claude Opus 5.5 and later, Sonnet 5.5 and later, and the Fable models
+    /// reject this because thinking is always on. Use a lower effort instead.
     Disabled,
+}
+
+/// What a thinking block's text contains
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingDisplay {
+    /// A readable summary of the reasoning
+    Summarized,
+    /// Empty text; the signature still allows the block to be sent back
+    Omitted,
+}
+
+/// Output controls for a request
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OutputConfig {
+    /// Effort level: `low`, `medium`, `high`, `xhigh` or `max`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 impl ThinkingConfig {
     /// Enable thinking with the specified budget
     pub fn enabled(budget_tokens: u32) -> Self {
         Self::Enabled { budget_tokens }
+    }
+
+    /// Use adaptive thinking with the model's default display
+    pub fn adaptive() -> Self {
+        Self::Adaptive { display: None }
     }
 
     /// Disable thinking
@@ -1022,13 +1086,13 @@ mod tests {
 
     #[test]
     fn test_builder_pattern() {
-        let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+        let params = MessageCreateParams::builder("claude-haiku-4-5", 1024)
             .user("Hello")
             .system("Be helpful")
             .temperature(0.7)
             .build();
 
-        assert_eq!(params.model, "claude-sonnet-4-20250514");
+        assert_eq!(params.model, "claude-haiku-4-5");
         assert_eq!(params.max_tokens, 1024);
         assert_eq!(params.messages.len(), 1);
         assert_eq!(params.system, Some("Be helpful".to_string()));
@@ -1335,6 +1399,48 @@ mod tests {
         assert!(matches!(msg.content, MessageContent::Text(_)));
         if let MessageContent::Text(text) = &msg.content {
             assert_eq!(text, "response text");
+        }
+    }
+
+    #[test]
+    fn adaptive_thinking_and_effort_use_the_documented_shape() {
+        let params = MessageCreateParams::builder("claude-opus-5-6", 16_000)
+            .user("Hello")
+            .thinking_config(ThinkingConfig::adaptive())
+            .effort("high")
+            .build();
+        let json = serde_json::to_value(&params).unwrap();
+        assert_eq!(json["thinking"], serde_json::json!({"type": "adaptive"}));
+        assert_eq!(json["output_config"], serde_json::json!({"effort": "high"}));
+
+        let summarized = ThinkingConfig::Adaptive {
+            display: Some(ThinkingDisplay::Summarized),
+        };
+        assert_eq!(
+            serde_json::to_value(summarized).unwrap(),
+            serde_json::json!({"type": "adaptive", "display": "summarized"})
+        );
+
+        let plain = MessageCreateParams::builder("claude-opus-5-6", 16_000).build();
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("output_config").is_none());
+    }
+
+    #[test]
+    fn new_and_unknown_stop_reasons_do_not_fail_the_response() {
+        for (wire, expected) in [
+            (
+                "model_context_window_exceeded",
+                StopReason::ModelContextWindowExceeded,
+            ),
+            (
+                "schema_enforcement_failed",
+                StopReason::SchemaEnforcementFailed,
+            ),
+            ("added_next_year", StopReason::Unknown),
+        ] {
+            let parsed: StopReason = serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(parsed, expected);
         }
     }
 }

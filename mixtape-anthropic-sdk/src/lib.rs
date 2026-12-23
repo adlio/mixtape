@@ -13,7 +13,7 @@
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = Anthropic::from_env()?;
 //!
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("Hello, Claude!")
 //!     .build();
 //!
@@ -34,7 +34,7 @@
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = Anthropic::from_env()?;
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("Tell me a story")
 //!     .build();
 //!
@@ -72,7 +72,7 @@
 //!     tool_type: None,
 //! };
 //!
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("What's the weather in San Francisco?")
 //!     .tools(vec![tool])
 //!     .tool_choice(ToolChoice::auto())
@@ -100,7 +100,7 @@
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = Anthropic::from_env()?;
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("Hello!")
 //!     .build();
 //!
@@ -151,13 +151,17 @@
 //! Enable extended thinking for complex reasoning tasks:
 //!
 //! ```
-//! use mixtape_anthropic_sdk::MessageCreateParams;
+//! use mixtape_anthropic_sdk::{MessageCreateParams, ThinkingConfig};
 //!
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 16000)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 16000)
 //!     .user("Solve this complex math problem...")
-//!     .thinking(4096)  // Allow 4096 tokens for thinking
+//!     .thinking_config(ThinkingConfig::adaptive())
+//!     .effort("high")
 //!     .build();
 //! ```
+//!
+//! Claude 4.5 and earlier models take a token budget instead, set with
+//! [`thinking`](MessageCreateParamsBuilder::thinking).
 
 // Domain modules
 pub mod batch;
@@ -186,8 +190,9 @@ pub use streaming::{
 pub use messages::{
     BetaFeature, CacheControl, CacheTtl, CitationsConfig, ContentBlockParam, DocumentSource,
     ImageSource, MessageContent, MessageCreateParams, MessageCreateParamsBuilder, MessageParam,
-    Metadata, Role, ServiceTier, ThinkingConfig, ToolResultContent, ToolResultContentBlock,
-    WebSearchErrorCode, WebSearchResult, WebSearchToolResultContent, WebSearchToolResultError,
+    Metadata, OutputConfig, Role, ServiceTier, ThinkingConfig, ThinkingDisplay, ToolResultContent,
+    ToolResultContentBlock, WebSearchErrorCode, WebSearchResult, WebSearchToolResultContent,
+    WebSearchToolResultError,
 };
 
 // Messages - response types

@@ -11,7 +11,7 @@
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = Anthropic::from_env()?;
-//! let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+//! let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
 //!     .user("Hello!")
 //!     .build();
 //!
@@ -149,7 +149,7 @@ impl MessageStream {
     /// # #[tokio::main]
     /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Anthropic::from_env()?;
-    /// # let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// # let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     /// #     .user("Hello!")
     /// #     .build();
     /// let stream = client.messages().stream(params).await?;
@@ -196,7 +196,7 @@ impl MessageStream {
     /// # #[tokio::main]
     /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let client = Anthropic::from_env()?;
-    /// # let params = MessageCreateParams::builder("claude-sonnet-4-20250514", 1024)
+    /// # let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
     /// #     .user("Hello!")
     /// #     .build();
     /// let stream = client.messages().stream(params).await?;
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn test_parse_message_start_event() {
-        let json = r#"{"type":"message_start","message":{"id":"msg_123","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-20250514","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":0}}}"#;
+        let json = r#"{"type":"message_start","message":{"id":"msg_123","type":"message","role":"assistant","content":[],"model":"claude-sonnet-5-6","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":0}}}"#;
         let event = make_message_event(json);
         let result = MessageStream::parse_event(event).unwrap();
         assert!(result.is_some());

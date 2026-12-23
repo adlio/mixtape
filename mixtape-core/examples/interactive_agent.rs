@@ -3,7 +3,7 @@ use mixtape_cli::{run_cli, SqliteStore};
 ///
 /// This example demonstrates:
 /// 1. All default tools from mixtape-tools (filesystem, process, web, search, edit)
-/// 2. Claude Sonnet 4.5 1M (extended context) via AWS Bedrock
+/// 2. Claude Sonnet 5.6 (1M context) via AWS Bedrock
 /// 3. Chrome DevTools MCP server integration
 /// 4. Interactive REPL with session management
 /// 5. Command history and special commands
@@ -19,7 +19,7 @@ use mixtape_cli::{run_cli, SqliteStore};
 /// cargo run --example interactive_agent
 /// ```
 use mixtape_core::mcp::{McpServerConfig, McpTransport};
-use mixtape_core::{Agent, BedrockProvider, ClaudeSonnet4_5, InferenceProfile, MemoryGrantStore};
+use mixtape_core::{Agent, BedrockProvider, ClaudeSonnet5_6, InferenceProfile, MemoryGrantStore};
 
 // Import all the tools from mixtape-tools
 use mixtape_tools::edit::EditBlockTool;
@@ -80,11 +80,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Provider with retry callback for visibility into rate limit handling
     // US inference profile provides cross-region failover for improved reliability
-    // 1M context window enabled via beta header for extended context support
-    let provider = BedrockProvider::new(ClaudeSonnet4_5)
+    // Thinking is always on and counts towards max_tokens, so allow plenty of output
+    let provider = BedrockProvider::new(ClaudeSonnet5_6)
         .await?
         .with_inference_profile(InferenceProfile::US)
-        .with_1m_context()
+        .with_max_tokens(64_000)
         .with_retry_callback(|info| {
             eprintln!(
                 "   ⚠ Retry {}/{} in {:?} (rate limited)",

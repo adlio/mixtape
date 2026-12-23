@@ -6,6 +6,8 @@ define_model!(
     /// MiniMax M2.1 - 229B MoE coding model.
     /// Conservative Bedrock ceilings from the 196K context / 8K output model card;
     /// these are application limits, not an assertion that K means 1,000 tokens.
+    ///
+    /// Amazon Bedrock ends this model on 2027-03-30.
     MiniMaxM2_1 {
         display_name: "MiniMax M2.1",
         bedrock_id: "minimax.minimax-m2.1",

@@ -1,6 +1,6 @@
 //! Bedrock model descriptors for configuration-driven applications.
 //!
-//! Reviewed against AWS model cards on 2026-09-22 (Opus 5.5: 2026-09-25).
+//! Reviewed against AWS model cards on 2026-12-23.
 //! A catalog entry is not proof of account access or a tested multi-turn tool loop.
 //! Card limit labels are retained verbatim, not converted into exact token counts.
 
@@ -72,6 +72,24 @@ macro_rules! descriptor {
 /// Library metadata does not establish permission to send any particular data.
 pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
     descriptor!(
+        "anthropic.claude-opus-5-6",
+        "Claude Opus 5.6",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-opus-5-6"
+    ),
+    descriptor!(
+        "anthropic.claude-sonnet-5-6",
+        "Claude Sonnet 5.6",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-sonnet-5-6"
+    ),
+    descriptor!(
         "anthropic.claude-opus-5-5",
         "Claude Opus 5.5",
         "1M",
@@ -79,6 +97,24 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         Converse,
         true,
         "model-card-anthropic-claude-opus-5-5"
+    ),
+    descriptor!(
+        "anthropic.claude-sonnet-5-5",
+        "Claude Sonnet 5.5",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-sonnet-5-5"
+    ),
+    descriptor!(
+        "anthropic.claude-haiku-5-5",
+        "Claude Haiku 5.5",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-haiku-5-5"
     ),
     descriptor!(
         "anthropic.claude-opus-5",
@@ -117,6 +153,15 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         "model-card-anthropic-claude-opus-4-7"
     ),
     descriptor!(
+        "anthropic.claude-opus-4-6-v1",
+        "Claude Opus 4.6",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-opus-4-6"
+    ),
+    descriptor!(
         "anthropic.claude-sonnet-4-6",
         "Claude Sonnet 4.6",
         "1M",
@@ -144,15 +189,6 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         "model-card-anthropic-claude-sonnet-4-5"
     ),
     descriptor!(
-        "anthropic.claude-sonnet-4-20250514-v1:0",
-        "Claude Sonnet 4",
-        "200K",
-        Some("64K"),
-        Converse,
-        true,
-        "model-card-anthropic-claude-sonnet-4"
-    ),
-    descriptor!(
         "anthropic.claude-haiku-4-5-20251001-v1:0",
         "Claude Haiku 4.5",
         "200K",
@@ -161,7 +197,7 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         true,
         "model-card-anthropic-claude-haiku-4-5"
     ),
-    // Restricted previews: callers must establish data/use-case eligibility.
+    // Restricted access: callers must establish data/use-case eligibility.
     descriptor!(
         "anthropic.claude-fable-5",
         "Claude Fable 5",
@@ -179,6 +215,69 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         Converse,
         true,
         "model-card-anthropic-claude-fable-5-1"
+    ),
+    descriptor!(
+        "anthropic.claude-fable-5-2",
+        "Claude Fable 5.2",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-anthropic-claude-fable-5-2"
+    ),
+    descriptor!(
+        "openai.gpt-6.2-astra",
+        "GPT-6.2 Astra",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-2-astra"
+    ),
+    descriptor!(
+        "openai.gpt-6.2-sol",
+        "GPT-6.2 Sol",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-2-sol"
+    ),
+    descriptor!(
+        "openai.gpt-6.1-sol",
+        "GPT-6.1 Sol",
+        "1M",
+        Some("131,072"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-1-sol"
+    ),
+    descriptor!(
+        "openai.gpt-6.1-terra",
+        "GPT-6.1 Terra",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-1-terra"
+    ),
+    descriptor!(
+        "openai.gpt-6-sol",
+        "GPT-6 Sol",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-sol"
+    ),
+    descriptor!(
+        "openai.gpt-6-luna",
+        "GPT-6 Luna",
+        "1,050,000",
+        Some("128,000"),
+        Converse,
+        true,
+        "model-card-openai-gpt-6-luna"
     ),
     descriptor!(
         "openai.gpt-6-astra",
@@ -234,6 +333,25 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         false,
         "model-card-minimax-minimax-m2-1"
     ),
+    // Limited to customers AWS has approved for these two models.
+    descriptor!(
+        "zai.glm-5.4",
+        "GLM 5.4",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-zai-glm-5-4"
+    ),
+    descriptor!(
+        "zai.glm-5.3",
+        "GLM 5.3",
+        "1M",
+        Some("128K"),
+        Converse,
+        true,
+        "model-card-zai-glm-5-3"
+    ),
     descriptor!(
         "zai.glm-5",
         "GLM 5",
@@ -262,6 +380,15 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         "model-card-qwen-qwen3-coder-next"
     ),
     descriptor!(
+        "xai.grok-4.7",
+        "Grok 4.7",
+        "524,288",
+        None,
+        Converse,
+        true,
+        "model-card-xai-grok-4-7"
+    ),
+    descriptor!(
         "xai.grok-4.6",
         "Grok 4.6",
         "500K",
@@ -269,6 +396,15 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
         Converse,
         true,
         "model-card-xai-grok-4-6"
+    ),
+    descriptor!(
+        "moonshotai.kimi-k3.1",
+        "Kimi K3.1 Pro - Highspeed",
+        "1M",
+        None,
+        ChatCompletions,
+        true,
+        "model-card-moonshot-ai-kimi-k3-1-highspeed"
     ),
     descriptor!(
         "moonshotai.kimi-k3",
@@ -284,10 +420,7 @@ pub const BEDROCK_MODEL_CATALOG: &[BedrockModelDescriptor] = &[
 /// Find a descriptor by base model ID or geographic inference-profile ID.
 /// Exact application-profile ARNs need an account-side mapping; never infer one.
 pub fn bedrock_model_descriptor(model_id: &str) -> Option<&'static BedrockModelDescriptor> {
-    let base = ["us.", "eu.", "apac.", "au.", "in.", "jp.", "global."]
-        .iter()
-        .find_map(|prefix| model_id.strip_prefix(prefix))
-        .unwrap_or(model_id);
+    let base = crate::model::strip_routing_prefix(model_id);
     BEDROCK_MODEL_CATALOG
         .iter()
         .find(|model| model.model_id == base)
@@ -301,7 +434,7 @@ mod tests {
 
     #[test]
     fn catalog_ids_are_unique_and_constructible_without_implicit_routing() {
-        assert_eq!(BEDROCK_MODEL_CATALOG.len(), 23);
+        assert_eq!(BEDROCK_MODEL_CATALOG.len(), 38);
         let mut seen = HashSet::new();
         for descriptor in BEDROCK_MODEL_CATALOG {
             assert!(seen.insert(descriptor.model_id));

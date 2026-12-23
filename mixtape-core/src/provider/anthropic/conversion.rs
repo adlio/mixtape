@@ -198,7 +198,7 @@ pub fn from_anthropic_message(msg: &AnthropicMessage) -> Message {
     Message { role, content }
 }
 
-fn from_anthropic_content_block(block: &AnthropicContentBlock) -> Option<ContentBlock> {
+pub fn from_anthropic_content_block(block: &AnthropicContentBlock) -> Option<ContentBlock> {
     match block {
         AnthropicContentBlock::Text { text } => Some(ContentBlock::Text(text.clone())),
         AnthropicContentBlock::ToolUse { id, name, input } => {
@@ -233,6 +233,11 @@ pub fn from_anthropic_stop_reason(reason: &AnthropicStopReason) -> StopReason {
         AnthropicStopReason::StopSequence => StopReason::StopSequence,
         AnthropicStopReason::PauseTurn => StopReason::PauseTurn,
         AnthropicStopReason::Refusal => StopReason::ContentFiltered,
+        // Both mean the output was cut off before the model finished.
+        AnthropicStopReason::ModelContextWindowExceeded => StopReason::MaxTokens,
+        AnthropicStopReason::SchemaEnforcementFailed | AnthropicStopReason::Unknown => {
+            StopReason::Unknown
+        }
     }
 }
 
@@ -659,7 +664,7 @@ mod tests {
             content: vec![AnthropicContentBlock::Text {
                 text: "Hello there!".to_string(),
             }],
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             stop_reason: Some(AnthropicStopReason::EndTurn),
             stop_sequence: None,
             usage: Usage::default(),
@@ -689,7 +694,7 @@ mod tests {
                 name: "read_file".to_string(),
                 input: serde_json::json!({"path": "/tmp/test.txt"}),
             }],
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             stop_reason: Some(AnthropicStopReason::ToolUse),
             stop_sequence: None,
             usage: Usage::default(),
@@ -726,7 +731,7 @@ mod tests {
                     text: "Here's my answer.".to_string(),
                 },
             ],
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             stop_reason: Some(AnthropicStopReason::EndTurn),
             stop_sequence: None,
             usage: Usage::default(),
@@ -763,7 +768,7 @@ mod tests {
             content: vec![AnthropicContentBlock::RedactedThinking {
                 data: "redacted_data_here".to_string(),
             }],
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             stop_reason: Some(AnthropicStopReason::EndTurn),
             stop_sequence: None,
             usage: Usage::default(),
@@ -796,7 +801,7 @@ mod tests {
             content: vec![AnthropicContentBlock::Text {
                 text: "User message".to_string(),
             }],
-            model: "claude-sonnet-4-20250514".to_string(),
+            model: "claude-sonnet-5-6".to_string(),
             stop_reason: None,
             stop_sequence: None,
             usage: Usage::default(),

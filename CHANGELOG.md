@@ -7,8 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Claude Opus 4.7, 4.8, 5, 5.5 and 5.6, Sonnet 5, 5.5 and 5.6, Haiku 5.5, and Fable 5, 5.1 and 5.2 as typed models for both the Anthropic API and Bedrock.
+- Bedrock catalog entries for Claude Opus 5.6, Opus 4.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5 and Fable 5.2, GPT-6.2 Astra and Sol, GPT-6.1 Sol and Terra, GPT-6 Sol and Luna, Grok 4.7, Kimi K3.1, and GLM 5.3 and 5.4. The Responses adapter accepts the new GPT and Kimi models.
+- `AnthropicProvider::with_adaptive_thinking`, `with_disabled_thinking` and `with_thinking_effort`, and `ThinkingConfig::Adaptive`. The Anthropic SDK gains `OutputConfig`, `ThinkingDisplay` and an `effort` builder method.
+- `ModelProvider::binds_thinking_to_history`. When a conversation manager drops old messages, the agent now removes thinking blocks from the rest for Claude models that reject thinking whose history changed.
+- `ca.` inference-profile IDs on Bedrock.
+
+### Changed
+
+- **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
+- Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
+- Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
+- Kimi K3 accepts all six documented reasoning effort levels.
+
+### Deprecated
+
+- Models that a provider has retired: Claude 3.7 Sonnet, Opus 4, Sonnet 4, Opus 4.1 and Sonnet 4.5, Command R+, Llama 3.1 405B, all Llama 3.2 models, and Nova Premier. Opus 4.1 and Sonnet 4.5 still work on Bedrock until 2027-01-08 and 2027-04-08.
+
+### Removed
+
+- Claude Sonnet 4 from the Bedrock catalog, because Bedrock no longer serves it.
+
 ### Fixed
 
+- Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
+- A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
+- New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.
+- Claude Opus 4.1 defaults to the US inference profile, the only one Bedrock offers for it.
 - `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
 
 ### Security

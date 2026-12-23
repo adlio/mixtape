@@ -282,7 +282,7 @@ impl Agent {
         // Save session if configured
         #[cfg(feature = "session")]
         if let (Some(ref mut sess), Some(ref store)) = (session, &self.session_store) {
-            use chrono::Utc;
+            use jiff::Timestamp;
 
             // Add user message to session
             sess.messages.push(SessionMessage {
@@ -290,7 +290,7 @@ impl Agent {
                 content: user_message.to_string(),
                 tool_calls: vec![],
                 tool_results: vec![],
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
             });
 
             // Add assistant response to session
@@ -299,7 +299,7 @@ impl Agent {
                 content: final_response.clone(),
                 tool_calls: session_tool_calls.to_vec(),
                 tool_results: session_tool_results.to_vec(),
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
             });
 
             // Save session

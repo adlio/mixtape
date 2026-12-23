@@ -150,7 +150,7 @@ pub(super) fn convert_session_message_to_mixtape(
 mod tests {
     use super::*;
     use crate::session::{ToolCall, ToolResult};
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     #[test]
     fn test_convert_user_message() {
@@ -159,7 +159,7 @@ mod tests {
             content: "Hello".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
 
         let messages = convert_session_message_to_mixtape(&msg).unwrap();
@@ -183,7 +183,7 @@ mod tests {
                 success: true,
                 content: "Found it".to_string(),
             }],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
 
         let messages = convert_session_message_to_mixtape(&msg).unwrap();
@@ -200,7 +200,7 @@ mod tests {
             content: "Here's my response".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         };
 
         let messages = convert_session_message_to_mixtape(&msg).unwrap();

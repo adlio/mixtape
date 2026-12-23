@@ -105,9 +105,9 @@ pub struct SessionInfo {
     /// Number of messages in session
     pub message_count: usize,
     /// When session was created
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: jiff::Timestamp,
     /// Last update time
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: jiff::Timestamp,
 }
 
 /// Default permission timeout (5 minutes)

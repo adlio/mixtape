@@ -351,8 +351,8 @@ impl SessionStore for MockSessionStore {
         // Create new session
         let session = Session {
             id: uuid::Uuid::new_v4().to_string(),
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: jiff::Timestamp::now(),
+            updated_at: jiff::Timestamp::now(),
             directory: self.current_directory.clone(),
             messages: Vec::new(),
         };

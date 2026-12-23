@@ -153,7 +153,7 @@ pub enum AgentEvent {
         /// Number of prior messages in session
         message_count: usize,
         /// When session was created
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: jiff::Timestamp,
     },
 
     #[cfg(feature = "session")]

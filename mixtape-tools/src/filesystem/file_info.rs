@@ -1,5 +1,6 @@
 use crate::filesystem::validate_path;
 use crate::prelude::*;
+use jiff::Timestamp;
 use std::path::PathBuf;
 use tokio::fs;
 
@@ -114,12 +115,8 @@ impl Tool for FileInfoTool {
             .modified()
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| {
-                use chrono::{DateTime, Utc};
-                let datetime = DateTime::from_timestamp(duration.as_secs() as i64, 0)
-                    .unwrap_or(DateTime::<Utc>::MIN_UTC);
-                datetime.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-            })
+            .and_then(|duration| Timestamp::from_second(duration.as_secs() as i64).ok())
+            .map(|time| time.strftime("%Y-%m-%d %H:%M:%S UTC").to_string())
             .unwrap_or_else(|| "Unknown".to_string());
 
         // Detect MIME type for regular files only (not symlinks or directories)

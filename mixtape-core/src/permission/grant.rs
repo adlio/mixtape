@@ -3,7 +3,7 @@
 //! A grant represents stored permission to execute a tool, either for
 //! any invocation or for a specific set of parameters.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Determines how long a permission grant persists.
@@ -61,7 +61,7 @@ pub struct Grant {
     pub scope: Scope,
 
     /// When the grant was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl Grant {
@@ -71,7 +71,7 @@ impl Grant {
             tool: name.into(),
             params_hash: None,
             scope: Scope::default(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
@@ -84,7 +84,7 @@ impl Grant {
             tool: name.into(),
             params_hash: Some(params_hash.into()),
             scope: Scope::default(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 
@@ -230,6 +230,18 @@ mod tests {
 
         let g3 = Grant::exact("test", "hash");
         assert_ne!(g1, g3); // Different params_hash
+    }
+
+    #[test]
+    fn test_grant_loads_timestamp_saved_by_0_6() {
+        let json = serde_json::to_string(&Grant::tool("test")).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["created_at"] = "2024-01-15T14:30:52.123456789Z".into();
+
+        let grant: Grant = serde_json::from_value(value.clone()).unwrap();
+
+        assert_eq!(grant.created_at.as_second(), 1705329052);
+        assert_eq!(serde_json::to_value(&grant).unwrap(), value);
     }
 
     #[test]

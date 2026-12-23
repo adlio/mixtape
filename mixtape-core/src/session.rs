@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "session")]
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// A conversation session
 ///
@@ -28,9 +28,9 @@ pub struct Session {
     /// Unique session ID (auto-generated)
     pub id: String,
     /// When session was created
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Last update time
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Directory where session is active
     pub directory: String,
     /// Conversation messages
@@ -52,7 +52,7 @@ pub struct SessionMessage {
     #[serde(default)]
     pub tool_results: Vec<ToolResult>,
     /// When message was created
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// Role of a message in the conversation
@@ -165,9 +165,9 @@ pub struct SessionSummary {
     /// Number of messages in session
     pub message_count: usize,
     /// When session was created
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Last update time
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// Errors that can occur during session operations

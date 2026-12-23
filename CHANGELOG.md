@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** dates in the public API are `jiff::Timestamp` instead of `chrono::DateTime<Utc>`, because `chrono` is no longer maintained. This affects `Session`, `SessionMessage`, `SessionSummary`, `SessionInfo`, `Grant` and `AgentEvent::SessionResumed`. Saved sessions and permission grants still load.
+- **Breaking:** `FileGrantStore` saves only grants with `Scope::Persistent` and ignores session grants already in its file. Version 0.6.0 labelled every approval from a prompt as a session grant, so users are asked again for those tools. Use the new `ToolCallAuthorizer::save_grant` to store a persistent grant; `grant_tool`, `grant_params` and `grant_params_hash` create session grants. A scope passed to `Agent::grant_tool_permission` or `Agent::grant_params_permission` is now kept.
 - The fetch tool extracts articles with `dom_smoothie` instead of the unmaintained `readability-rust`. Page titles now come from the page's title metadata, where some came from a heading before, and the extracted text can differ slightly.
 - MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
 - MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
@@ -49,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
+- An approval response can store a grant only for the tool call that is waiting. A grant for another tool or other parameters now denies the call and is not saved.
+- `FileGrantStore` no longer writes session approvals to its file, where they stayed valid after a restart.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
 
 ## [0.6.0] - 2026-11-04

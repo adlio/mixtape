@@ -260,6 +260,19 @@ impl Agent {
             pending.remove(&proposal_id);
         }
 
+        // A grant may cover only the call that is waiting. Otherwise a response could
+        // approve this call and store a grant for a tool or parameters nobody was shown.
+        let response = match response {
+            AuthorizationResponse::Trust { grant }
+                if grant.tool != tool_name || !grant.matches(&params_hash) =>
+            {
+                AuthorizationResponse::Deny {
+                    reason: Some("The grant does not match the requested tool call".to_string()),
+                }
+            }
+            response => response,
+        };
+
         match response {
             AuthorizationResponse::Once => {
                 self.emit_event(AgentEvent::PermissionGranted {
@@ -272,20 +285,14 @@ impl Agent {
             AuthorizationResponse::Trust { grant } => {
                 // Save the grant to the authorizer
                 let authorizer = self.authorizer.read().await;
-                let result = if grant.is_tool_wide() {
-                    authorizer.grant_tool(&grant.tool).await
-                } else if let Some(ref hash) = grant.params_hash {
-                    authorizer.grant_params_hash(&grant.tool, hash).await
-                } else {
-                    authorizer.grant_tool(&grant.tool).await
-                };
-                if let Err(e) = result {
+                let scope = grant.scope;
+                if let Err(e) = authorizer.save_grant(grant).await {
                     eprintln!("Warning: Failed to save grant: {}", e);
                 }
                 self.emit_event(AgentEvent::PermissionGranted {
                     tool_use_id: tool_id.to_string(),
                     tool_name: tool_name.to_string(),
-                    scope: Some(grant.scope),
+                    scope: Some(scope),
                 });
                 Ok(())
             }

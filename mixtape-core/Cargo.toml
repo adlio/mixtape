@@ -17,7 +17,7 @@ default = []
 session = []
 bedrock = ["dep:aws-config", "dep:aws-sdk-bedrockruntime", "dep:aws-smithy-types", "dep:aws-credential-types", "dep:aws-sigv4", "dep:reqwest", "dep:eventsource-stream", "dep:base64"]
 anthropic = ["dep:mixtape-anthropic-sdk", "dep:base64"]
-mcp = ["dep:rmcp", "dep:reqwest", "dep:shellexpand"]
+mcp = ["dep:rmcp", "dep:reqwest-mcp", "dep:shellexpand"]
 test-utils = []
 
 [dependencies]
@@ -43,6 +43,7 @@ aws-smithy-types = { workspace = true, optional = true }
 aws-credential-types = { workspace = true, optional = true }
 aws-sigv4 = { workspace = true, optional = true }
 eventsource-stream = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true, features = ["stream"] }
 
 # Anthropic provider (optional)
 mixtape-anthropic-sdk = { workspace = true, optional = true }
@@ -50,7 +51,7 @@ base64 = { workspace = true, optional = true }
 
 # MCP support (optional)
 rmcp = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true, features = ["stream"] }
+reqwest-mcp = { workspace = true, optional = true }
 shellexpand = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -62,6 +63,7 @@ aws-sdk-sts.workspace = true
 reqwest.workspace = true
 cargo-husky.workspace = true
 tempfile.workspace = true
+wiremock.workspace = true
 
 # Test binary for mock MCP server
 [[bin]]

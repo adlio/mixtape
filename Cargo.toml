@@ -43,7 +43,7 @@ thiserror = "1.0"
 anyhow = "1.0"
 
 # Time and IDs
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1.1", features = ["serde"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 
 # HTTP
@@ -83,7 +83,7 @@ log = "0.4"
 # rmcp's HTTP transport takes a reqwest 0.13 client. The rest of the workspace
 # stays on 0.12 because reqwest-eventsource requires it.
 reqwest-mcp = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls"] }
-rmcp = { version = "3.17", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.17", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 
 # CLI
 rustyline = "14.0"

@@ -454,4 +454,58 @@ mod threads {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
         assert!(!String::from_utf8_lossy(&body.unwrap()).contains("secret"));
     }
+
+    #[tokio::test]
+    async fn test_run_stops_when_the_client_disconnects() {
+        let (app, _) = router(10, || {
+            MockProvider::new()
+                .with_tool_use("safe", json!({}))
+                .with_text("second run")
+        });
+        let (interrupt, body) = next_interrupt(send(&app, "t").await.into_body()).await;
+
+        drop(body);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // The interrupt is gone, and the thread can run again
+        let approve = json!({
+            "thread_id": "t",
+            "interrupt_id": interrupt["interrupt_id"],
+            "response": {"action": "approve_once"},
+        });
+        assert_eq!(answer(&app, approve).await, StatusCode::FORBIDDEN);
+        let response = send(&app, "t").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let events = collect_sse_events(response.into_body()).await;
+        assert!(
+            events.iter().any(|e| e.contains("second run")),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_slow_client_gets_every_event() {
+        const CALLS: usize = 100;
+        let app = MixtapeRouter::new(|| {
+            let provider = (0..CALLS).fold(MockProvider::new(), |provider, _| {
+                provider.with_tool_use("safe", json!({}))
+            });
+            Agent::builder()
+                .provider(provider.with_text("done"))
+                .add_trusted_tool(NamedTool("safe"))
+                .build()
+        })
+        .with_agui("/api/copilotkit")
+        .build()
+        .unwrap();
+
+        let response = send(&app, "t").await;
+        // Let the run finish before reading anything
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let types = extract_event_types(&collect_sse_events(response.into_body()).await);
+        let results = types.iter().filter(|t| *t == "TOOL_CALL_RESULT").count();
+        assert_eq!(results, CALLS);
+        assert_eq!(types.last().unwrap(), "RUN_FINISHED");
+    }
 }

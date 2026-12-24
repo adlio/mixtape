@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** the CLI's `PermissionRequest` has a new `params` field with the full parameters. Custom prompters should show it, because `formatted_display` can leave parameters out.
 - The CLI escapes terminal control sequences in tool calls, tool results and model responses, except for colors and styles. The approval prompt denies the call when its input is closed.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
+- **Breaking:** a run stops with the new `AgentError::MaxModelCallsExceeded` after 200 model calls, so that an agent can't call tools forever. Change the limit with `AgentBuilder::with_max_model_calls`. The conversation is kept, and the next run can continue it.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
 - **Breaking:** `MixtapeRouter::new` takes a function that creates an agent, and calls it once for each `thread_id`. `MixtapeRouter::from_arc` is removed. The server keeps up to 1,000 threads; change that with `max_threads`. A second message to a thread that is still running gets status 409.
 - **Breaking:** interrupt responses need the `thread_id` of the run. `tool_name` and `params_hash` are no longer read, because the server uses the pending call's own values. `ServerError` has new `Conflict` and `Unavailable` variants.
@@ -50,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
 - Cancelling in an ACP editor stops the agent and its pending approvals. Before, it only closed the session, and the agent kept calling tools. The prompt now returns `cancelled` and the session stays usable.
 - An agent can run again after a run failed or its future was dropped. The next run completes the history, which providers could otherwise reject.
+- `mixtape-server` stops a run when its client disconnects. Before, the agent kept calling tools. A client that reads slowly no longer misses events.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
 - Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.

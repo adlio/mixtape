@@ -36,6 +36,7 @@ impl Agent {
     /// - `Session` - Session storage errors (if session feature enabled)
     /// - `NoResponse` - Model returned no text
     /// - `MaxTokensExceeded` - Response hit token limit
+    /// - `MaxModelCallsExceeded` - The run called the model too many times
     /// - `ContentFiltered` - Response was filtered
     /// - `ToolDenied` - Tool execution was denied by user/policy
     ///
@@ -105,6 +106,15 @@ impl Agent {
             .add_message(Message::user(user_message));
 
         loop {
+            if model_call_count >= self.max_model_calls {
+                let error = AgentError::MaxModelCallsExceeded(self.max_model_calls);
+                self.emit_event(AgentEvent::RunFailed {
+                    error: error.to_string(),
+                    duration: run_start.elapsed(),
+                });
+                return Err(error);
+            }
+
             // Build tool definitions
             let tool_defs: Vec<ToolDefinition> = self
                 .tools

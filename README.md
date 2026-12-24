@@ -132,6 +132,12 @@ let agent = Agent::builder()
     .await?;
 ```
 
+### Run Limit
+
+After each round of tool calls, the model is called again. A run stops with an error after 200 model
+calls. Change the limit with `.with_max_model_calls()`. The conversation is kept, so you can send
+another message to continue.
+
 ## Conversations
 
 The agent maintains conversation history in memory:

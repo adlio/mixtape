@@ -40,6 +40,11 @@ pub enum AgentError {
     #[error("Response exceeded maximum token limit. Try asking the model to be more concise or break the task into smaller steps.")]
     MaxTokensExceeded,
 
+    /// The run reached its limit of model calls, set with
+    /// [`AgentBuilder::with_max_model_calls`](super::AgentBuilder::with_max_model_calls)
+    #[error("The run stopped after {0} model calls, its limit. Send another message to continue, or raise the limit with `with_max_model_calls`.")]
+    MaxModelCallsExceeded(usize),
+
     /// Response was filtered by content moderation
     #[error("Response was filtered by content moderation")]
     ContentFiltered,
@@ -115,6 +120,9 @@ pub const DEFAULT_PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Default maximum concurrent tool executions
 pub const DEFAULT_MAX_CONCURRENT_TOOLS: usize = 12;
+
+/// Default maximum number of model calls in a run
+pub const DEFAULT_MAX_MODEL_CALLS: usize = 200;
 
 /// Response from Agent.run() containing the result and execution statistics
 #[derive(Debug, Clone)]

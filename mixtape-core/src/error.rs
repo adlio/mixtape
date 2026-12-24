@@ -166,6 +166,7 @@ impl From<AgentError> for Error {
                 "response exceeded maximum token limit - try asking the model to be more concise"
                     .to_string(),
             ),
+            error @ AgentError::MaxModelCallsExceeded(_) => Self::Model(error.to_string()),
             AgentError::ContentFiltered => {
                 Self::Model("response was filtered by content moderation".to_string())
             }

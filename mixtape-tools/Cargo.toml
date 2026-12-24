@@ -46,6 +46,8 @@ mime_guess.workspace = true
 
 # Web scraping
 html2md.workspace = true
+html5ever.workspace = true
+markup5ever_rcdom.workspace = true
 robotstxt.workspace = true
 dom_smoothie.workspace = true
 

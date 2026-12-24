@@ -5,7 +5,6 @@
 //! The tests below focus on testing the types and basic construction patterns.
 
 use crate::router::MixtapeRouter;
-use std::sync::Arc;
 
 // Note: Full integration tests with real agents would require:
 // 1. Async test infrastructure
@@ -15,14 +14,13 @@ use std::sync::Arc;
 // These tests focus on the builder API surface and type safety.
 
 #[test]
-fn test_router_builder_type_signature() {
-    // Verify that the builder accepts the correct types
-    // This is a compile-time test
-    fn _accepts_agent_owned(_: impl FnOnce(mixtape_core::Agent) -> MixtapeRouter) {}
-    fn _accepts_agent_arc(_: impl FnOnce(Arc<mixtape_core::Agent>) -> MixtapeRouter) {}
+fn test_router_builder_accepts_factory() {
+    async fn build_agent() -> mixtape_core::Result<mixtape_core::Agent> {
+        unimplemented!()
+    }
 
-    _accepts_agent_owned(MixtapeRouter::new);
-    _accepts_agent_arc(MixtapeRouter::from_arc);
+    let _ = MixtapeRouter::new(build_agent);
+    let _ = MixtapeRouter::new(|| async { build_agent().await }).max_threads(10);
 }
 
 #[cfg(feature = "agui")]
@@ -69,7 +67,7 @@ fn test_router_into_variants() {
 fn test_router_path_types() {
     // Test that path methods accept Into<String>
     fn _test_with_agui<S: Into<String>>(path: S) {
-        // This would be: MixtapeRouter::new(agent).with_agui(path)
+        // This would be: MixtapeRouter::new(build_agent).with_agui(path)
         // We're just testing the type signature
         drop(path.into());
     }
@@ -97,22 +95,7 @@ fn test_router_builder_consumes_self() {
     });
 }
 
-#[test]
-fn test_app_state_construction() {
-    // Test that AppState can be constructed from Arc<Agent>
-    // This is used internally by the router
-    use crate::state::AppState;
-
-    fn _from_arc(agent: Arc<mixtape_core::Agent>) -> AppState {
-        AppState::from_arc(agent)
-    }
-
-    let _ = _from_arc;
-}
-
 // Note: The following tests would require actual Agent instances:
-// - test_router_new_wraps_agent_in_arc
-// - test_router_from_arc
 // - test_router_build_empty
 // - test_router_with_agui_*
 // - test_router_build_nested_*

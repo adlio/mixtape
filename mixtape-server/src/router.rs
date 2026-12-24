@@ -1,14 +1,20 @@
 //! Router builder for mixtape HTTP endpoints.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use axum::Router;
 use mixtape_core::Agent;
 
 use crate::error::BuildError;
-use crate::state::AppState;
+use crate::state::{AgentFactory, AppState};
 
 /// Builder for configuring mixtape HTTP endpoints.
+///
+/// The endpoints have no authentication. Anyone who can reach them can run the agent, and
+/// anyone who knows a thread's ID can continue that thread and approve its tool calls. Add
+/// your own authentication, and check that the caller owns the `thread_id` in the request,
+/// before you serve them to other machines.
 ///
 /// # Example
 ///
@@ -17,29 +23,39 @@ use crate::state::AppState;
 /// use mixtape_core::Agent;
 ///
 /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// # let agent: Agent = todo!();
-/// // Simple setup with AG-UI endpoint
-/// let app = MixtapeRouter::new(agent)
+/// # async fn build_agent() -> mixtape_core::Result<Agent> { todo!() }
+/// // `build_agent` is called once for each thread
+/// let app = MixtapeRouter::new(build_agent)
 ///     .with_agui("/api/copilotkit")
 ///     .build()?;
 /// # Ok(())
 /// # }
 /// ```
 pub struct MixtapeRouter {
-    agent: Arc<Agent>,
+    factory: AgentFactory,
+    max_threads: usize,
     #[cfg(feature = "agui")]
     agui_path: Option<String>,
     #[cfg(feature = "agui")]
     interrupt_path: Option<String>,
 }
 
+const DEFAULT_MAX_THREADS: usize = 1000;
+
 impl MixtapeRouter {
-    /// Create a new router builder with the given agent.
+    /// Create a new router builder that calls `factory` to create an agent for each thread.
     ///
-    /// The agent will be wrapped in an `Arc` for sharing across handlers.
-    pub fn new(agent: Agent) -> Self {
+    /// Each thread gets its own agent, so conversations, events and session approvals are
+    /// not shared between threads. Anything the factory puts in several agents is shared,
+    /// such as one session store or one grants file.
+    pub fn new<F, Fut>(factory: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = mixtape_core::Result<Agent>> + Send + 'static,
+    {
         Self {
-            agent: Arc::new(agent),
+            factory: Arc::new(move || Box::pin(factory())),
+            max_threads: DEFAULT_MAX_THREADS,
             #[cfg(feature = "agui")]
             agui_path: None,
             #[cfg(feature = "agui")]
@@ -47,17 +63,14 @@ impl MixtapeRouter {
         }
     }
 
-    /// Create a new router builder from an existing `Arc<Agent>`.
+    /// Set how many threads the server keeps in memory. The default is 1000.
     ///
-    /// Use this when you need to share the agent with other parts of your application.
-    pub fn from_arc(agent: Arc<Agent>) -> Self {
-        Self {
-            agent,
-            #[cfg(feature = "agui")]
-            agui_path: None,
-            #[cfg(feature = "agui")]
-            interrupt_path: None,
-        }
+    /// A new thread over the limit replaces the least recently used thread that is not
+    /// running, whose conversation is lost. If all threads are running, the request fails
+    /// with status 503.
+    pub fn max_threads(mut self, max_threads: usize) -> Self {
+        self.max_threads = max_threads.max(1);
+        self
     }
 
     /// Enable AG-UI protocol endpoint at the specified path.
@@ -72,8 +85,8 @@ impl MixtapeRouter {
     /// # use mixtape_server::MixtapeRouter;
     /// # use mixtape_core::Agent;
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// # let agent: Agent = todo!();
-    /// let app = MixtapeRouter::new(agent)
+    /// # async fn build_agent() -> mixtape_core::Result<Agent> { todo!() }
+    /// let app = MixtapeRouter::new(build_agent)
     ///     .with_agui("/api/copilotkit")  // SSE endpoint at /api/copilotkit
     ///     .build()?;                      // Interrupt at /api/copilotkit/interrupt
     /// # Ok(())
@@ -98,8 +111,8 @@ impl MixtapeRouter {
     /// # use mixtape_server::MixtapeRouter;
     /// # use mixtape_core::Agent;
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// # let agent: Agent = todo!();
-    /// let app = MixtapeRouter::new(agent)
+    /// # async fn build_agent() -> mixtape_core::Result<Agent> { todo!() }
+    /// let app = MixtapeRouter::new(build_agent)
     ///     .with_agui("/api/copilotkit")
     ///     .interrupt_path("/api/approve")  // Custom interrupt path
     ///     .build()?;
@@ -132,7 +145,7 @@ impl MixtapeRouter {
             return Err(BuildError::NoEndpoints);
         }
 
-        let state = AppState::from_arc(self.agent);
+        let state = AppState::new(self.factory, self.max_threads);
         let mut router = Router::new();
 
         // Add AG-UI endpoints if enabled and configured
@@ -166,9 +179,9 @@ impl MixtapeRouter {
     /// # use mixtape_core::Agent;
     /// # use axum::Router;
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// # let agent: Agent = todo!();
+    /// # async fn build_agent() -> mixtape_core::Result<Agent> { todo!() }
     /// // Nest mixtape routes under /agent
-    /// let mixtape = MixtapeRouter::new(agent)
+    /// let mixtape = MixtapeRouter::new(build_agent)
     ///     .with_agui("/stream")  // Will be at /agent/stream
     ///     .build_nested("/agent")?;
     ///

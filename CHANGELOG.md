@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
+- **Breaking:** `MixtapeRouter::new` takes a function that creates an agent, and calls it once for each `thread_id`. `MixtapeRouter::from_arc` is removed. The server keeps up to 1,000 threads; change that with `max_threads`. A second message to a thread that is still running gets status 409.
+- **Breaking:** interrupt responses need the `thread_id` of the run. `tool_name` and `params_hash` are no longer read, because the server uses the pending call's own values. `ServerError` has new `Conflict` and `Unavailable` variants.
 - The default output limit is 32,000 tokens, or the model's own limit if that is lower, up from 4,096. Bedrock reserves this amount from your token quota when a request starts, so accounts with a low quota may want to set `with_max_tokens`.
 - Kimi K3 accepts all six documented reasoning effort levels.
 
@@ -50,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
+- `mixtape-server` gives each thread its own agent. Before, all clients shared one conversation, saw each other's events and tool output, and could approve each other's tool calls. An approval for one tool could also be stored for another. The endpoints still have no authentication, which the docs now say, and the example listens only on localhost.
 
 ## [0.6.0] - 2026-11-04
 

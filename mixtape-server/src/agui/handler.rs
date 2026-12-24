@@ -19,7 +19,7 @@ use tokio_stream::StreamExt;
 use super::convert::{convert_event, ConversionContext};
 use super::events::{AguiEvent, GrantScope, InterruptResponse};
 use crate::error::ServerError;
-use crate::state::AppState;
+use crate::state::{AppState, PendingCall};
 
 /// Request body for running an agent.
 #[derive(Debug, Deserialize)]
@@ -27,6 +27,8 @@ pub struct AgentRequest {
     /// User message to send to the agent.
     pub message: String,
     /// Thread ID for conversation continuity.
+    ///
+    /// Anyone who knows a thread's ID can continue it and answer its interrupts.
     #[serde(default)]
     pub thread_id: Option<String>,
     /// Run ID for this specific run.
@@ -60,13 +62,10 @@ fn default_true() -> bool {
 /// Request body for responding to an interrupt (permission request).
 #[derive(Debug, Deserialize)]
 pub struct InterruptRequest {
+    /// The thread that raised the interrupt (from the `RUN_STARTED` event).
+    pub thread_id: String,
     /// The interrupt ID to respond to.
     pub interrupt_id: String,
-    /// Tool name (from interrupt data).
-    pub tool_name: String,
-    /// Params hash (from interrupt data, for exact grants).
-    #[serde(default)]
-    pub params_hash: Option<String>,
     /// The response action.
     pub response: InterruptResponse,
 }
@@ -77,8 +76,7 @@ pub struct InterruptRequest {
 pub async fn agui_handler(
     State(state): State<AppState>,
     Json(request): Json<AgentRequest>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let agent = state.agent.clone();
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ServerError> {
     let thread_id = request
         .thread_id
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -86,6 +84,7 @@ pub async fn agui_handler(
         .run_id
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let message = request.message;
+    let (thread, agent, run_guard) = state.start_run(&thread_id).await?;
 
     // Create channel for AG-UI events
     let (tx, rx) = mpsc::channel::<AguiEvent>(100);
@@ -96,6 +95,9 @@ pub async fn agui_handler(
     let run_id_clone = run_id.clone();
 
     tokio::spawn(async move {
+        // Reserve the thread until this run is over
+        let _run_guard = run_guard;
+
         // Create conversion context with shared state
         let ctx = Arc::new(parking_lot::Mutex::new(ConversionContext::new(
             thread_id_clone,
@@ -105,7 +107,24 @@ pub async fn agui_handler(
         // Add hook to forward events (capture hook ID for cleanup)
         let ctx_for_hook = ctx.clone();
         let tx_for_hook = tx_for_task.clone();
+        let thread_for_hook = thread.clone();
         let hook_id = agent.add_hook(move |event: &AgentEvent| {
+            if let AgentEvent::PermissionRequired {
+                proposal_id,
+                tool_name,
+                params_hash,
+                ..
+            } = event
+            {
+                thread_for_hook.pending.lock().insert(
+                    proposal_id.clone(),
+                    PendingCall {
+                        tool_name: tool_name.clone(),
+                        params_hash: params_hash.clone(),
+                    },
+                );
+            }
+
             let mut ctx_guard = ctx_for_hook.lock();
             let agui_events = convert_event(event, &mut ctx_guard);
             for agui_event in agui_events {
@@ -129,6 +148,7 @@ pub async fn agui_handler(
 
         // Clean up: remove the hook after the run completes
         agent.remove_hook(hook_id);
+        thread.pending.lock().clear();
     });
 
     // Convert channel to SSE stream
@@ -143,40 +163,46 @@ pub async fn agui_handler(
         Ok::<_, Infallible>(Event::default().data(json))
     });
 
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 /// Handle interrupt responses (permission decisions).
 ///
 /// This endpoint receives permission decisions from the frontend and
-/// forwards them to the agent.
+/// forwards them to the thread's agent. A grant always covers the tool call that the
+/// interrupt was about.
 pub async fn interrupt_handler(
     State(state): State<AppState>,
     Json(request): Json<InterruptRequest>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
+    let not_found = || ServerError::Permission("No such pending interrupt".to_string());
+    let thread = state.thread(&request.thread_id).ok_or_else(not_found)?;
+    let agent = thread.agent().ok_or_else(not_found)?;
+    let call = thread
+        .pending
+        .lock()
+        .remove(&request.interrupt_id)
+        .ok_or_else(not_found)?;
+
     // Convert InterruptResponse to AuthorizationResponse
     let auth_response = match request.response {
         InterruptResponse::ApproveOnce => AuthorizationResponse::Once,
         InterruptResponse::TrustTool { scope } => {
             let core_scope = convert_scope(scope);
             AuthorizationResponse::Trust {
-                grant: Grant::tool(&request.tool_name).with_scope(core_scope),
+                grant: Grant::tool(call.tool_name).with_scope(core_scope),
             }
         }
         InterruptResponse::TrustExact { scope } => {
             let core_scope = convert_scope(scope);
-            let hash = request.params_hash.ok_or_else(|| {
-                ServerError::InvalidRequest("params_hash required for TrustExact".to_string())
-            })?;
             AuthorizationResponse::Trust {
-                grant: Grant::exact(&request.tool_name, &hash).with_scope(core_scope),
+                grant: Grant::exact(call.tool_name, call.params_hash).with_scope(core_scope),
             }
         }
         InterruptResponse::Deny { reason } => AuthorizationResponse::Deny { reason },
     };
 
-    state
-        .agent
+    agent
         .respond_to_authorization(&request.interrupt_id, auth_response)
         .await
         .map_err(|e| ServerError::Permission(e.to_string()))?;

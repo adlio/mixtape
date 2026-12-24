@@ -25,6 +25,14 @@ pub enum ServerError {
     #[error("Permission error: {0}")]
     Permission(String),
 
+    /// The thread is already running.
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
+    /// The server has no room for another thread.
+    #[error("Unavailable: {0}")]
+    Unavailable(String),
+
     /// Invalid request from client.
     #[error("Invalid request: {0}")]
     InvalidRequest(String),
@@ -39,6 +47,8 @@ impl IntoResponse for ServerError {
         let (status, message) = match &self {
             ServerError::Agent(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
             ServerError::Permission(e) => (StatusCode::FORBIDDEN, e.clone()),
+            ServerError::Conflict(e) => (StatusCode::CONFLICT, e.clone()),
+            ServerError::Unavailable(e) => (StatusCode::SERVICE_UNAVAILABLE, e.clone()),
             ServerError::InvalidRequest(e) => (StatusCode::BAD_REQUEST, e.clone()),
             ServerError::Internal(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.clone()),
         };

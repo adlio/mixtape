@@ -71,14 +71,14 @@ fn test_run_options_default() {
 fn test_interrupt_request_approve_once() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "echo",
         "response": {"action": "approve_once"}
     }"#;
 
     let request: InterruptRequest = serde_json::from_str(json).unwrap();
+    assert_eq!(request.thread_id, "thread-1");
     assert_eq!(request.interrupt_id, "int-1");
-    assert_eq!(request.tool_name, "echo");
-    assert!(request.params_hash.is_none());
     assert!(matches!(request.response, InterruptResponse::ApproveOnce));
 }
 
@@ -86,6 +86,7 @@ fn test_interrupt_request_approve_once() {
 fn test_interrupt_request_trust_tool_session() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "safe_tool",
         "response": {"action": "trust_tool", "scope": "session"}
     }"#;
@@ -103,6 +104,7 @@ fn test_interrupt_request_trust_tool_session() {
 fn test_interrupt_request_trust_tool_persistent() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "safe_tool",
         "response": {"action": "trust_tool", "scope": "persistent"}
     }"#;
@@ -120,13 +122,13 @@ fn test_interrupt_request_trust_tool_persistent() {
 fn test_interrupt_request_trust_exact_with_hash() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "cmd",
         "params_hash": "abc123",
         "response": {"action": "trust_exact", "scope": "session"}
     }"#;
 
     let request: InterruptRequest = serde_json::from_str(json).unwrap();
-    assert_eq!(request.params_hash, Some("abc123".to_string()));
     assert!(matches!(
         request.response,
         InterruptResponse::TrustExact {
@@ -137,15 +139,15 @@ fn test_interrupt_request_trust_exact_with_hash() {
 
 #[test]
 fn test_interrupt_request_trust_exact_without_hash() {
-    // This should deserialize fine - the handler will catch the missing hash
+    // The server uses the hash of the pending call, so the client doesn't send one
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "cmd",
         "response": {"action": "trust_exact", "scope": "session"}
     }"#;
 
     let request: InterruptRequest = serde_json::from_str(json).unwrap();
-    assert!(request.params_hash.is_none());
     assert!(matches!(
         request.response,
         InterruptResponse::TrustExact { .. }
@@ -156,6 +158,7 @@ fn test_interrupt_request_trust_exact_without_hash() {
 fn test_interrupt_request_deny_without_reason() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "dangerous",
         "response": {"action": "deny"}
     }"#;
@@ -171,6 +174,7 @@ fn test_interrupt_request_deny_without_reason() {
 fn test_interrupt_request_deny_with_reason() {
     let json = r#"{
         "interrupt_id": "int-1",
+        "thread_id": "thread-1",
         "tool_name": "dangerous",
         "response": {"action": "deny", "reason": "Too risky"}
     }"#;
@@ -186,10 +190,11 @@ fn test_interrupt_request_deny_with_reason() {
 #[test]
 fn test_interrupt_request_malformed() {
     let bad_cases = vec![
-        r#"{}"#,                                             // Missing all fields
-        r#"{"interrupt_id": "int-1"}"#,                      // Missing tool_name and response
-        r#"{"interrupt_id": "int-1", "tool_name": "echo"}"#, // Missing response
-        r#"{"response": {"action": "approve_once"}}"#,       // Missing interrupt_id and tool_name
+        r#"{}"#,                                                                // Missing all fields
+        r#"{"interrupt_id": "int-1"}"#, // Missing thread_id and response
+        r#"{"interrupt_id": "int-1", "thread_id": "t"}"#, // Missing response
+        r#"{"interrupt_id": "int-1", "response": {"action": "approve_once"}}"#, // Missing thread_id
+        r#"{"response": {"action": "approve_once"}}"#, // Missing interrupt_id and thread_id
     ];
 
     for bad_json in bad_cases {
@@ -241,19 +246,20 @@ fn test_interrupt_request_empty_strings() {
     // Empty strings should be valid (though semantically wrong)
     let json = r#"{
         "interrupt_id": "",
+        "thread_id": "thread-1",
         "tool_name": "",
         "response": {"action": "approve_once"}
     }"#;
 
     let request: InterruptRequest = serde_json::from_str(json).unwrap();
     assert_eq!(request.interrupt_id, "");
-    assert_eq!(request.tool_name, "");
 }
 
 #[test]
 fn test_interrupt_request_with_special_characters() {
     let json = r#"{
         "interrupt_id": "int-\"123\"",
+        "thread_id": "thread-1",
         "tool_name": "tool\nname",
         "params_hash": "hash\t123",
         "response": {"action": "approve_once"}
@@ -261,8 +267,6 @@ fn test_interrupt_request_with_special_characters() {
 
     let request: InterruptRequest = serde_json::from_str(json).unwrap();
     assert_eq!(request.interrupt_id, "int-\"123\"");
-    assert_eq!(request.tool_name, "tool\nname");
-    assert_eq!(request.params_hash, Some("hash\t123".to_string()));
 }
 
 #[test]
@@ -282,7 +286,8 @@ fn test_interrupt_request_deny_with_long_reason() {
     let json = format!(
         r#"{{
             "interrupt_id": "int-1",
-            "tool_name": "tool",
+            "thread_id": "thread-1",
+        "tool_name": "tool",
             "response": {{"action": "deny", "reason": "{}"}}
         }}"#,
         long_reason

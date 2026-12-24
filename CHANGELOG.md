@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The fetch tool refuses loopback, private, link-local and other non-public addresses, including after name resolution and redirects. Before, a prompt could make it read local services or cloud metadata.
 - The AWS tool checks the service and region it gets from the model. A crafted value could send a signed request, with its session token, to a host outside AWS.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
+- Table permissions on the SQLite tools could be bypassed. A restricted table is now found wherever a statement uses it, including subqueries in the `SELECT` list and `ORDER BY`, and however its name is written (`Secrets`, `"secrets"`, `main.secrets`). Bulk insert no longer runs SQL placed in a table or column name.
+- **Breaking:** The configured SQLite schema tool checks table permissions, which it ignored before. Creating, altering or dropping a table, view, index or trigger needs write permission, and copying or renaming a table also needs read permission. While any table is restricted, `CREATE VIRTUAL TABLE`, `DROP INDEX` and `DROP TRIGGER` are refused.
 - `sqlite_read_query` rejects every statement that would modify the database. It used to run `WITH ... DELETE`, `UPDATE` and `INSERT`, and pragmas that change the database or the connection, such as `PRAGMA user_version = 3` and `PRAGMA foreign_keys = OFF`. Only pragmas that report information are allowed now.
 
 ## [0.6.0] - 2026-11-04

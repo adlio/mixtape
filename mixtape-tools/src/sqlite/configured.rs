@@ -13,10 +13,39 @@ use crate::sqlite::query::{
 use crate::sqlite::sql_parser::extract_table_operations;
 use std::sync::Arc;
 
+/// Whether this is one of the names of SQLite's own schema table
+fn is_schema_table(table: &str) -> bool {
+    let name = table.rsplit('.').next().unwrap_or(table);
+    [
+        "sqlite_master",
+        "sqlite_schema",
+        "sqlite_temp_master",
+        "sqlite_temp_schema",
+    ]
+    .iter()
+    .any(|schema_table| name.eq_ignore_ascii_case(schema_table))
+}
+
 /// Validate query permissions against the configuration
 fn validate_query(config: &SqliteConfig, sql: &str) -> Result<(), SqliteToolError> {
     let ops =
         extract_table_operations(sql).map_err(|e| SqliteToolError::InvalidQuery(e.to_string()))?;
+
+    if config.table_permissions.is_restricted() {
+        if let Some(statement) = ops.unverifiable {
+            return Err(SqliteToolError::InvalidQuery(format!(
+                "{statement} is not allowed when table permissions are configured, because the tables it uses can't be checked"
+            )));
+        }
+        // With `PRAGMA writable_schema`, writing to the schema table can point
+        // a permitted table name at another table's data
+        if let Some(table) = ops.write.iter().find(|table| is_schema_table(table)) {
+            return Err(SqliteToolError::PermissionDenied {
+                operation: "write".to_string(),
+                table: table.clone(),
+            });
+        }
+    }
 
     // Check read permissions
     for table in &ops.read {
@@ -427,5 +456,289 @@ mod tests {
             })
             .await
             .is_ok());
+    }
+
+    const RESTRICTED_SCHEMA: &str = "
+        CREATE TABLE allowed (id INTEGER PRIMARY KEY, name TEXT);
+        INSERT INTO allowed VALUES (1, 'Alice');
+        CREATE TABLE restricted (id INTEGER, secret TEXT);
+        INSERT INTO restricted VALUES (1, 'hunter2');";
+
+    /// Configurations that each keep `restricted` from being read
+    fn configs_hiding_restricted(db: &TestDatabase) -> [SqliteConfig; 2] {
+        let builder = || SqliteConfig::builder().db_path(db.key());
+        [
+            builder().allow_read(["allowed"]).build().unwrap(),
+            builder().deny_read(["restricted"]).build().unwrap(),
+        ]
+    }
+
+    fn write_input(query: &str) -> WriteQueryInput {
+        WriteQueryInput {
+            query: query.to_string(),
+            params: vec![],
+            db_path: None,
+        }
+    }
+
+    fn schema_input(query: &str) -> SchemaQueryInput {
+        SchemaQueryInput {
+            query: query.to_string(),
+            params: vec![],
+            db_path: None,
+        }
+    }
+
+    fn assert_denied(result: Result<ToolResult, ToolError>, query: &str) {
+        let message = match result {
+            Ok(_) => panic!("not denied: {query}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            message.contains("Permission denied") && message.contains("restricted"),
+            "{query}: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_restricted_table_cannot_be_read_from_any_clause() {
+        const SUBQUERY: &str = "(SELECT secret FROM restricted)";
+        let queries = [
+            "SELECT {} FROM allowed",
+            "SELECT name AS n, {} AS s FROM allowed",
+            "SELECT upper({}) FROM allowed",
+            "SELECT CAST({} AS TEXT) FROM allowed",
+            "SELECT {} || '' COLLATE NOCASE FROM allowed",
+            "SELECT CASE WHEN 1 THEN {} END FROM allowed",
+            "SELECT group_concat({}) FROM allowed",
+            "SELECT count(*) FILTER (WHERE {} IS NOT NULL) FROM allowed",
+            "SELECT row_number() OVER (ORDER BY {}) FROM allowed",
+            "SELECT row_number() OVER w FROM allowed WINDOW w AS (PARTITION BY {})",
+            "SELECT (SELECT {}) FROM allowed",
+            "SELECT DISTINCT {} FROM allowed",
+            "SELECT * FROM {}",
+            "SELECT * FROM allowed JOIN allowed AS b ON {} IS NOT NULL",
+            "SELECT * FROM allowed WHERE name < {}",
+            "SELECT * FROM allowed WHERE {} IS NOT NULL",
+            "SELECT * FROM allowed WHERE name LIKE {}",
+            "SELECT * FROM allowed WHERE name IN {}",
+            "SELECT * FROM allowed WHERE (id, name) = (1, {})",
+            "SELECT * FROM allowed WHERE EXISTS {}",
+            "SELECT count(*) FROM allowed GROUP BY {}",
+            "SELECT count(*) FROM allowed GROUP BY id HAVING {} IS NOT NULL",
+            "SELECT * FROM allowed ORDER BY {}",
+            "SELECT * FROM allowed LIMIT length({})",
+            "SELECT * FROM allowed LIMIT 1 OFFSET length({})",
+            "SELECT name FROM allowed UNION SELECT {}",
+            "WITH allowed AS (VALUES ({})) SELECT * FROM allowed",
+            "WITH allowed AS (SELECT {} AS s) SELECT s FROM allowed",
+            "EXPLAIN SELECT {} FROM allowed",
+        ];
+
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for query in queries {
+            let query = query.replace("{}", SUBQUERY);
+            // Make sure that SQLite accepts it, so it's the permissions that stop it
+            db.query(&query);
+            for config in configs_hiding_restricted(&db) {
+                let tool = ConfiguredReadQueryTool::new(config);
+                assert_denied(tool.execute(ReadQueryInput::new(&query)).await, &query);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_restricted_table_is_recognized_however_it_is_written() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for name in [
+            "RESTRICTED",
+            "\"restricted\"",
+            "`restricted`",
+            "[restricted]",
+            "'restricted'",
+            "main.restricted",
+            "\"main\".\"Restricted\"",
+        ] {
+            let query = format!("SELECT * FROM {name}");
+            db.query(&query);
+            for config in configs_hiding_restricted(&db) {
+                let tool = ConfiguredReadQueryTool::new(config);
+                let error = tool
+                    .execute(ReadQueryInput::new(&query))
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains("Permission denied"), "{query}: {error}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_allowed_table_is_recognized_however_it_is_written() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for config in configs_hiding_restricted(&db) {
+            let tool = ConfiguredReadQueryTool::new(config);
+            for query in [
+                "SELECT * FROM ALLOWED",
+                "SELECT * FROM \"main\".\"allowed\"",
+                "SELECT (SELECT max(id) FROM allowed) FROM allowed ORDER BY (SELECT 1)",
+            ] {
+                tool.execute(ReadQueryInput::new(query)).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_restricted_table_cannot_be_copied_by_a_write() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for query in [
+            "INSERT INTO allowed (name) SELECT secret FROM restricted",
+            "INSERT INTO allowed (name) VALUES ((SELECT secret FROM restricted))",
+            "INSERT INTO allowed VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET name = (SELECT secret FROM restricted)",
+            "UPDATE allowed SET name = (SELECT secret FROM restricted)",
+            "UPDATE allowed SET name = r.secret FROM restricted AS r",
+            "UPDATE allowed SET id = 1 WHERE EXISTS (SELECT 1 FROM restricted)",
+            "DELETE FROM allowed WHERE name = (SELECT secret FROM restricted)",
+            "DELETE FROM allowed RETURNING (SELECT secret FROM restricted)",
+        ] {
+            for config in configs_hiding_restricted(&db) {
+                let tool = ConfiguredWriteQueryTool::new(config);
+                assert_denied(tool.execute(write_input(query)).await, query);
+            }
+        }
+        assert_eq!(db.query("SELECT name FROM allowed"), [["Alice"]]);
+    }
+
+    #[tokio::test]
+    async fn test_restricted_table_cannot_be_exposed_by_a_schema_change() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for query in [
+            "CREATE TABLE copy AS SELECT * FROM restricted",
+            "CREATE VIEW copy AS SELECT * FROM restricted",
+            "ALTER TABLE restricted RENAME TO copy",
+            "CREATE TRIGGER t AFTER INSERT ON allowed BEGIN UPDATE allowed SET name = (SELECT secret FROM restricted); END",
+            "CREATE TRIGGER t AFTER UPDATE ON restricted BEGIN INSERT INTO allowed (name) VALUES (NEW.secret); END",
+        ] {
+            for config in configs_hiding_restricted(&db) {
+                let tool = ConfiguredSchemaQueryTool::new(config);
+                assert_denied(tool.execute(schema_input(query)).await, query);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_schema_changes_need_write_permission() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        let config = SqliteConfig::builder()
+            .db_path(db.key())
+            .deny_write(["restricted"])
+            .build()
+            .unwrap();
+        let tool = ConfiguredSchemaQueryTool::new(config);
+
+        for query in [
+            "DROP TABLE restricted",
+            "ALTER TABLE restricted ADD COLUMN extra TEXT",
+            "CREATE INDEX i ON restricted (id)",
+        ] {
+            assert_denied(tool.execute(schema_input(query)).await, query);
+        }
+
+        tool.execute(schema_input("CREATE TABLE notes (id INTEGER)"))
+            .await
+            .unwrap();
+        tool.execute(schema_input("DROP TABLE notes"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_read_tool_checks_writes_after_a_with_clause() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        let config = SqliteConfig::builder()
+            .db_path(db.key())
+            .read_only()
+            .build()
+            .unwrap();
+
+        let query = "WITH x AS (SELECT 1) DELETE FROM restricted";
+        let result = ConfiguredReadQueryTool::new(config)
+            .execute(ReadQueryInput::new(query))
+            .await;
+
+        assert_denied(result, query);
+        assert_eq!(db.query("SELECT count(*) FROM restricted"), [[1]]);
+    }
+
+    #[tokio::test]
+    async fn test_uncheckable_statements_need_unrestricted_tables() {
+        let query = "CREATE VIRTUAL TABLE search USING fts5(name)";
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+
+        for config in configs_hiding_restricted(&db) {
+            let error = ConfiguredSchemaQueryTool::new(config)
+                .execute(schema_input(query))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("can't be checked"), "{error}");
+        }
+
+        let unrestricted = SqliteConfig::builder().db_path(db.key()).build().unwrap();
+        ConfiguredSchemaQueryTool::new(unrestricted)
+            .execute(schema_input(query))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_schema_table_cannot_be_rewritten() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        db.execute("PRAGMA writable_schema = ON");
+        for config in configs_hiding_restricted(&db) {
+            let error = ConfiguredWriteQueryTool::new(config)
+                .execute(write_input(
+                    "UPDATE sqlite_schema SET rootpage = 3 WHERE name = 'allowed'",
+                ))
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("Permission denied"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_bulk_insert_names_cannot_contain_sql() {
+        for (table, column) in [
+            (
+                "allowed",
+                "name\") SELECT secret FROM restricted WHERE ?1 IS NOT NULL --",
+            ),
+            (
+                "allowed\" (name) SELECT secret FROM restricted WHERE ?1 IS NOT NULL --",
+                "name",
+            ),
+        ] {
+            let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+            let config = SqliteConfig::builder()
+                .db_path(db.key())
+                .deny_read(["restricted"])
+                .build()
+                .unwrap();
+            let mut record = serde_json::Map::new();
+            record.insert(column.to_string(), serde_json::json!("x"));
+
+            let result = ConfiguredBulkInsertTool::new(config)
+                .execute(BulkInsertInput {
+                    table: table.to_string(),
+                    data: vec![record],
+                    batch_size: 1000,
+                    db_path: None,
+                })
+                .await;
+
+            assert!(result.is_err(), "{table}: {column}");
+            assert_eq!(db.query("SELECT name FROM allowed"), [["Alice"]]);
+        }
     }
 }

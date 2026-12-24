@@ -2,22 +2,30 @@
 //!
 //! This module provides functions to extract table names from SQL queries
 //! and categorize them as read or write operations.
+//!
+//! Extraction walks the whole syntax tree with sqlparser's visitor instead of
+//! matching the places a table can appear, so a table counts as read unless it
+//! is recognized as the target of a write.
 
 use sqlparser::ast::{
-    Delete, Expr, FromTable, FunctionArg, FunctionArgExpr, Insert, Query, Select, SetExpr,
-    Statement, TableFactor, TableObject, TableWithJoins, Update, UpdateTableFromKind,
+    AlterTableOperation, FromTable, ObjectName, ObjectNamePart, ObjectType, RenameTableNameKind,
+    Statement, TableFactor, TableObject, TableWithJoins, Visit, Visitor,
 };
 use sqlparser::dialect::SQLiteDialect;
 use sqlparser::parser::Parser;
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 /// Categorize tables by operation type
 #[derive(Debug, Default)]
 pub struct TableOperations {
-    /// Tables being read from (SELECT, subqueries, JOINs)
+    /// Tables being read from, anywhere in the statement
     pub read: HashSet<String>,
-    /// Tables being written to (INSERT, UPDATE, DELETE target)
+    /// Tables being written to (INSERT, UPDATE, DELETE and DDL targets)
     pub write: HashSet<String>,
+    /// Set when the statement may touch tables that can't be determined from
+    /// its syntax. Such a statement must not run under table restrictions.
+    pub unverifiable: Option<&'static str>,
 }
 
 /// Extract tables categorized by read/write operation
@@ -26,185 +34,134 @@ pub fn extract_table_operations(sql: &str) -> Result<TableOperations, String> {
     let statements =
         Parser::parse_sql(&dialect, sql).map_err(|e| format!("Failed to parse SQL: {}", e))?;
 
-    let mut ops = TableOperations::default();
-    for statement in statements {
-        categorize_tables(&statement, &mut ops);
-    }
-    Ok(ops)
+    let mut collector = TableCollector::default();
+    let _ = statements.visit(&mut collector);
+    Ok(collector.ops)
 }
 
-fn categorize_tables(stmt: &Statement, ops: &mut TableOperations) {
-    match stmt {
-        Statement::Query(query) => extract_tables_from_query(query, &mut ops.read),
-        Statement::Insert(Insert { table, source, .. }) => {
-            if let TableObject::TableName(name) = table {
-                ops.write.insert(name.to_string());
-            }
-            if let Some(src) = source {
-                extract_tables_from_query(src, &mut ops.read);
-            }
+/// The table's name without quotes. The built-in `main` and `temp` schemas are
+/// dropped; the name of an attached database is kept.
+fn table_name(name: &ObjectName) -> String {
+    let parts: Vec<&str> = name
+        .0
+        .iter()
+        .filter_map(ObjectNamePart::as_ident)
+        .map(|ident| ident.value.as_str())
+        .collect();
+    match parts.as_slice() {
+        [schema, table]
+            if schema.eq_ignore_ascii_case("main") || schema.eq_ignore_ascii_case("temp") =>
+        {
+            table.to_string()
         }
-        Statement::Update(Update {
-            table,
-            from,
-            selection,
-            ..
-        }) => {
-            // The target table is being written
-            if let TableFactor::Table { name, .. } = &table.relation {
-                ops.write.insert(name.to_string());
-            }
-            // JOINs in UPDATE are reads
-            for join in &table.joins {
-                if let TableFactor::Table { name, .. } = &join.relation {
-                    ops.read.insert(name.to_string());
+        parts => parts.join("."),
+    }
+}
+
+#[derive(Default)]
+struct TableCollector {
+    ops: TableOperations,
+    /// Addresses of the names that are only written to, so that visiting them
+    /// doesn't count as a read. The tree is borrowed for the whole walk, so an
+    /// address identifies one occurrence of a name.
+    write_only: HashSet<*const ObjectName>,
+}
+
+impl TableCollector {
+    fn write(&mut self, name: &ObjectName) {
+        self.ops.write.insert(table_name(name));
+        self.write_only.insert(name);
+    }
+
+    fn read(&mut self, name: &ObjectName) {
+        self.ops.read.insert(table_name(name));
+    }
+
+    /// Record the target of an INSERT, UPDATE or DELETE. RETURNING hands the
+    /// target's rows back, so it makes the target a read as well.
+    fn write_target(&mut self, name: &ObjectName, returning: bool) {
+        self.write(name);
+        if returning {
+            self.read(name);
+        }
+    }
+
+    fn write_target_table(&mut self, table: &TableWithJoins, returning: bool) {
+        if let TableFactor::Table { name, .. } = &table.relation {
+            self.write_target(name, returning);
+        }
+    }
+}
+
+impl Visitor for TableCollector {
+    type Break = ();
+
+    fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<()> {
+        if !self.write_only.contains(&std::ptr::from_ref(relation)) {
+            self.read(relation);
+        }
+        ControlFlow::Continue(())
+    }
+
+    // Called for nested statements too, such as the DELETE in `WITH ... DELETE`
+    // and the statements in a trigger's body.
+    fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<()> {
+        match statement {
+            Statement::Query(_) | Statement::Explain { .. } | Statement::Pragma { .. } => {}
+            Statement::Insert(insert) => {
+                if let TableObject::TableName(name) = &insert.table {
+                    self.write_target(name, insert.returning.is_some());
                 }
             }
-            // FROM clause tables are reads
-            if let Some(from_kind) = from {
-                let from_tables = match from_kind {
-                    UpdateTableFromKind::BeforeSet(tables)
-                    | UpdateTableFromKind::AfterSet(tables) => tables,
-                };
-                for twj in from_tables {
-                    extract_tables_from_table_with_joins(twj, &mut ops.read);
+            Statement::Update(update) => {
+                self.write_target_table(&update.table, update.returning.is_some());
+            }
+            Statement::Delete(delete) => {
+                let (FromTable::WithFromKeyword(tables) | FromTable::WithoutKeyword(tables)) =
+                    &delete.from;
+                for table in tables {
+                    self.write_target_table(table, delete.returning.is_some());
                 }
             }
-            if let Some(expr) = selection {
-                extract_tables_from_expr(expr, &mut ops.read);
+            Statement::CreateTable(create) => self.write(&create.name),
+            Statement::CreateView(create) => self.write(&create.name),
+            Statement::CreateIndex(create) => self.write(&create.table_name),
+            Statement::CreateTrigger(create) => {
+                // A trigger's body can copy the table's rows elsewhere
+                self.write(&create.table_name);
+                self.read(&create.table_name);
             }
-        }
-        Statement::Delete(Delete {
-            from, selection, ..
-        }) => {
-            match from {
-                FromTable::WithFromKeyword(tables) | FromTable::WithoutKeyword(tables) => {
-                    for twj in tables {
-                        if let TableFactor::Table { name, .. } = &twj.relation {
-                            ops.write.insert(name.to_string());
-                        }
-                    }
-                }
-            }
-            if let Some(expr) = selection {
-                extract_tables_from_expr(expr, &mut ops.read);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn extract_tables_from_query(query: &Query, tables: &mut HashSet<String>) {
-    // Handle CTEs (WITH clause)
-    if let Some(with) = &query.with {
-        for cte in &with.cte_tables {
-            extract_tables_from_query(&cte.query, tables);
-        }
-    }
-    extract_tables_from_set_expr(&query.body, tables);
-}
-
-fn extract_tables_from_set_expr(body: &SetExpr, tables: &mut HashSet<String>) {
-    match body {
-        SetExpr::Select(select) => extract_tables_from_select(select, tables),
-        SetExpr::Query(query) => extract_tables_from_query(query, tables),
-        SetExpr::SetOperation { left, right, .. } => {
-            extract_tables_from_set_expr(left, tables);
-            extract_tables_from_set_expr(right, tables);
-        }
-        _ => {}
-    }
-}
-
-fn extract_tables_from_select(select: &Select, tables: &mut HashSet<String>) {
-    for twj in &select.from {
-        extract_tables_from_table_with_joins(twj, tables);
-    }
-    if let Some(expr) = &select.selection {
-        extract_tables_from_expr(expr, tables);
-    }
-}
-
-fn extract_tables_from_table_with_joins(twj: &TableWithJoins, tables: &mut HashSet<String>) {
-    extract_tables_from_table_factor(&twj.relation, tables);
-    for join in &twj.joins {
-        extract_tables_from_table_factor(&join.relation, tables);
-    }
-}
-
-fn extract_tables_from_table_factor(factor: &TableFactor, tables: &mut HashSet<String>) {
-    match factor {
-        TableFactor::Table { name, .. } => {
-            tables.insert(name.to_string());
-        }
-        TableFactor::Derived { subquery, .. } => {
-            extract_tables_from_query(subquery, tables);
-        }
-        TableFactor::NestedJoin {
-            table_with_joins, ..
-        } => {
-            extract_tables_from_table_with_joins(table_with_joins, tables);
-        }
-        _ => {}
-    }
-}
-
-fn extract_tables_from_expr(expr: &Expr, tables: &mut HashSet<String>) {
-    match expr {
-        Expr::Subquery(query) => extract_tables_from_query(query, tables),
-        Expr::InSubquery { subquery, .. } => extract_tables_from_query(subquery, tables),
-        Expr::Exists { subquery, .. } => extract_tables_from_query(subquery, tables),
-        Expr::BinaryOp { left, right, .. } => {
-            extract_tables_from_expr(left, tables);
-            extract_tables_from_expr(right, tables);
-        }
-        Expr::UnaryOp { expr, .. } => extract_tables_from_expr(expr, tables),
-        Expr::Between {
-            expr, low, high, ..
-        } => {
-            extract_tables_from_expr(expr, tables);
-            extract_tables_from_expr(low, tables);
-            extract_tables_from_expr(high, tables);
-        }
-        Expr::Case {
-            operand,
-            conditions,
-            else_result,
-            ..
-        } => {
-            if let Some(op) = operand {
-                extract_tables_from_expr(op, tables);
-            }
-            for case_when in conditions {
-                extract_tables_from_expr(&case_when.condition, tables);
-                extract_tables_from_expr(&case_when.result, tables);
-            }
-            if let Some(else_r) = else_result {
-                extract_tables_from_expr(else_r, tables);
-            }
-        }
-        Expr::Nested(inner) => extract_tables_from_expr(inner, tables),
-        Expr::InList { expr, list, .. } => {
-            extract_tables_from_expr(expr, tables);
-            for item in list {
-                extract_tables_from_expr(item, tables);
-            }
-        }
-        Expr::Function(func) => {
-            if let sqlparser::ast::FunctionArguments::List(arg_list) = &func.args {
-                for arg in &arg_list.args {
-                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e))
-                    | FunctionArg::Named {
-                        arg: FunctionArgExpr::Expr(e),
-                        ..
-                    } = arg
+            Statement::AlterTable(alter) => {
+                self.write(&alter.name);
+                for operation in &alter.operations {
+                    if let AlterTableOperation::RenameTable {
+                        table_name: RenameTableNameKind::As(new) | RenameTableNameKind::To(new),
+                    } = operation
                     {
-                        extract_tables_from_expr(e, tables);
+                        // Under its new name the table may be readable
+                        self.read(&alter.name);
+                        self.write(new);
                     }
                 }
             }
+            Statement::Drop {
+                object_type: ObjectType::Table | ObjectType::View,
+                names,
+                ..
+            } => {
+                for name in names {
+                    self.write(name);
+                }
+            }
+            Statement::CreateVirtualTable { name, .. } => {
+                self.write(name);
+                // The module's arguments can name other tables, as the
+                // `content` option of FTS5 does
+                self.ops.unverifiable = Some("CREATE VIRTUAL TABLE");
+            }
+            _ => self.ops.unverifiable = Some("this kind of statement"),
         }
-        _ => {}
+        ControlFlow::Continue(())
     }
 }
 
@@ -302,5 +259,96 @@ mod tests {
                 .unwrap();
         assert!(ops.read.contains("users"));
         assert!(ops.write.contains("logs"));
+    }
+
+    fn sorted(tables: &HashSet<String>) -> Vec<&str> {
+        let mut tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+        tables.sort_unstable();
+        tables
+    }
+
+    #[test]
+    fn test_write_target_is_not_a_read() {
+        for sql in [
+            "INSERT INTO logs VALUES (1)",
+            "REPLACE INTO logs VALUES (1)",
+            "UPDATE logs SET id = 2 WHERE id = 1",
+            "DELETE FROM logs WHERE id = 1",
+            "CREATE TABLE logs (id INTEGER)",
+            "CREATE INDEX by_id ON logs (id)",
+            "ALTER TABLE logs ADD COLUMN name TEXT",
+            "DROP TABLE logs",
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert_eq!(sorted(&ops.write), ["logs"], "{sql}");
+            assert!(ops.read.is_empty(), "{sql}: {:?}", ops.read);
+            assert!(ops.unverifiable.is_none(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_write_target_also_read() {
+        for sql in [
+            "INSERT INTO logs SELECT * FROM logs",
+            "UPDATE logs SET id = (SELECT max(id) FROM logs)",
+            "INSERT INTO logs VALUES (1) RETURNING id",
+            "UPDATE logs SET id = 2 RETURNING id",
+            "DELETE FROM logs RETURNING id",
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert_eq!(sorted(&ops.write), ["logs"], "{sql}");
+            assert_eq!(sorted(&ops.read), ["logs"], "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_nested_write_statement() {
+        let ops = extract_table_operations("WITH x AS (SELECT 1) DELETE FROM logs").unwrap();
+        assert_eq!(sorted(&ops.write), ["logs"]);
+    }
+
+    #[test]
+    fn test_rename_reads_the_old_name_and_writes_both() {
+        let ops = extract_table_operations("ALTER TABLE logs RENAME TO archive").unwrap();
+        assert_eq!(sorted(&ops.read), ["logs"]);
+        assert_eq!(sorted(&ops.write), ["archive", "logs"]);
+    }
+
+    #[test]
+    fn test_trigger_includes_its_body() {
+        let ops = extract_table_operations(
+            "CREATE TRIGGER t AFTER INSERT ON users BEGIN \
+             INSERT INTO logs SELECT name FROM accounts; END",
+        )
+        .unwrap();
+        assert_eq!(sorted(&ops.read), ["accounts", "users"]);
+        assert_eq!(sorted(&ops.write), ["logs", "users"]);
+    }
+
+    #[test]
+    fn test_table_names_are_unquoted_and_unqualified() {
+        for (sql, expected) in [
+            (r#"SELECT * FROM "users""#, "users"),
+            ("SELECT * FROM `users`", "users"),
+            ("SELECT * FROM [users]", "users"),
+            ("SELECT * FROM 'users'", "users"),
+            ("SELECT * FROM main.users", "users"),
+            (r#"SELECT * FROM "MAIN"."users""#, "users"),
+            ("SELECT * FROM other.users", "other.users"),
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert_eq!(sorted(&ops.read), [expected], "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_unverifiable_statements() {
+        for sql in [
+            "CREATE VIRTUAL TABLE search USING fts5(body)",
+            "DROP TRIGGER t",
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert!(ops.unverifiable.is_some(), "{sql}");
+        }
     }
 }

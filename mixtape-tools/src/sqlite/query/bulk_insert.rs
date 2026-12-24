@@ -27,6 +27,11 @@ fn default_batch_size() -> usize {
     1000
 }
 
+/// Quote a name so that nothing in it can be read as SQL
+fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 /// Bulk insert result
 #[derive(Debug, Serialize, JsonSchema)]
 struct BulkInsertResult {
@@ -78,14 +83,16 @@ impl Tool for BulkInsertTool {
             // Build INSERT statement
             let column_names = columns
                 .iter()
-                .map(|c| format!("\"{}\"", c))
+                .map(|c| quote_identifier(c))
                 .collect::<Vec<_>>()
                 .join(", ");
             let placeholders = columns.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
 
             let sql = format!(
-                "INSERT INTO \"{}\" ({}) VALUES ({})",
-                table, column_names, placeholders
+                "INSERT INTO {} ({}) VALUES ({})",
+                quote_identifier(&table),
+                column_names,
+                placeholders
             );
 
             let mut total_inserted = 0;

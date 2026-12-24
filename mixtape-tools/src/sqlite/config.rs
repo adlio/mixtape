@@ -20,6 +20,17 @@ pub enum ConfigError {
     },
 }
 
+/// Make a database path absolute, except for SQLite's special names and URIs.
+fn absolute_db_path(path: &str) -> String {
+    if path.starts_with(':') || path.starts_with("file:") {
+        return path.to_string();
+    }
+    std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
+}
+
 /// Remove the built-in `main` or `temp` schema and any quotes from a table name.
 fn normalize_table_name(name: &str) -> &str {
     let name = match name.split_once('.') {
@@ -106,6 +117,12 @@ impl TablePermissionMode {
 ///
 /// A view is checked under its own name. A query on an existing view doesn't need
 /// permission for the tables behind it, so restrict views of a restricted table too.
+/// The same goes for the tables that SQLite creates to store a full-text index,
+/// such as `docs_content` for `docs`.
+///
+/// While reading is restricted, SQLite's internal tables, which describe every
+/// table, can be read only if an allow list names them. `PRAGMA table_info` and
+/// similar pragmas work for the tables that may be read.
 ///
 /// Writing to a table doesn't require read permission on it, even when the
 /// statement's conditions look at its columns. The number of affected rows can
@@ -179,9 +196,15 @@ impl SqliteConfig {
         self.table_permissions.write.is_allowed(table)
     }
 
-    /// Get the effective database path (configured path takes precedence)
+    /// Get the effective database path (configured path takes precedence).
+    ///
+    /// A configured path is made absolute, so that it can only mean that file and
+    /// not another open database with the same file name.
     pub fn effective_db_path(&self, input_path: Option<String>) -> Option<String> {
-        self.db_path.clone().or(input_path)
+        match &self.db_path {
+            Some(path) => Some(absolute_db_path(path)),
+            None => input_path,
+        }
     }
 }
 

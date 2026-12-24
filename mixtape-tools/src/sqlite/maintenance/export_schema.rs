@@ -103,10 +103,10 @@ impl Tool for ExportSchemaTool {
                     for (name, table_type, _) in &objects {
                         // Get column info
                         let mut col_stmt =
-                            conn.prepare(&format!("PRAGMA table_info('{}')", name))?;
+                            conn.prepare("SELECT * FROM pragma_table_info(?)")?;
 
                         let columns: Vec<ColumnDefinition> = col_stmt
-                            .query_map([], |row| {
+                            .query_map([name], |row| {
                                 let pk: i32 = row.get(5)?;
                                 let notnull: i32 = row.get(3)?;
                                 Ok(ColumnDefinition {

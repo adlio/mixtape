@@ -8,8 +8,8 @@
 //! is recognized as the target of a write.
 
 use sqlparser::ast::{
-    AlterTableOperation, FromTable, ObjectName, ObjectNamePart, ObjectType, RenameTableNameKind,
-    Statement, TableFactor, TableObject, TableWithJoins, Visit, Visitor,
+    AlterTableOperation, FromTable, ObjectName, ObjectNamePart, ObjectType, Query,
+    RenameTableNameKind, Statement, TableFactor, TableObject, TableWithJoins, Visit, Visitor,
 };
 use sqlparser::dialect::SQLiteDialect;
 use sqlparser::parser::Parser;
@@ -30,9 +30,10 @@ pub struct TableOperations {
 
 /// Extract tables categorized by read/write operation
 pub fn extract_table_operations(sql: &str) -> Result<TableOperations, String> {
-    let dialect = SQLiteDialect {};
-    let statements =
-        Parser::parse_sql(&dialect, sql).map_err(|e| format!("Failed to parse SQL: {}", e))?;
+    // sqlparser panics on some invalid input, such as `SELECT a MATCH`
+    let statements = std::panic::catch_unwind(|| Parser::parse_sql(&SQLiteDialect {}, sql))
+        .map_err(|_| "Failed to parse SQL".to_string())?
+        .map_err(|e| format!("Failed to parse SQL: {}", e))?;
 
     let mut collector = TableCollector::default();
     let _ = statements.visit(&mut collector);
@@ -65,12 +66,30 @@ struct TableCollector {
     /// doesn't count as a read. The tree is borrowed for the whole walk, so an
     /// address identifies one occurrence of a name.
     write_only: HashSet<*const ObjectName>,
+    /// The names defined by the WITH clauses of the queries being visited,
+    /// innermost last
+    with_names: Vec<Vec<String>>,
 }
 
 impl TableCollector {
     fn write(&mut self, name: &ObjectName) {
         self.ops.write.insert(table_name(name));
         self.write_only.insert(name);
+    }
+
+    /// Whether a name refers to a WITH clause instead of a table. Like in SQLite,
+    /// a clause can be used anywhere in its query, including in earlier clauses,
+    /// and a name with a schema is always a table.
+    fn is_with_name(&self, name: &ObjectName) -> bool {
+        let [part] = name.0.as_slice() else {
+            return false;
+        };
+        part.as_ident().is_some_and(|ident| {
+            self.with_names
+                .iter()
+                .flatten()
+                .any(|with_name| with_name.eq_ignore_ascii_case(&ident.value))
+        })
     }
 
     fn read(&mut self, name: &ObjectName) {
@@ -96,8 +115,21 @@ impl TableCollector {
 impl Visitor for TableCollector {
     type Break = ();
 
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<()> {
+        let names = query.with.iter().flat_map(|with| &with.cte_tables);
+        self.with_names
+            .push(names.map(|cte| cte.alias.name.value.clone()).collect());
+        ControlFlow::Continue(())
+    }
+
+    fn post_visit_query(&mut self, _query: &Query) -> ControlFlow<()> {
+        self.with_names.pop();
+        ControlFlow::Continue(())
+    }
+
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> ControlFlow<()> {
-        if !self.write_only.contains(&std::ptr::from_ref(relation)) {
+        if !self.write_only.contains(&std::ptr::from_ref(relation)) && !self.is_with_name(relation)
+        {
             self.read(relation);
         }
         ControlFlow::Continue(())
@@ -349,6 +381,52 @@ mod tests {
         ] {
             let ops = extract_table_operations(sql).unwrap();
             assert!(ops.unverifiable.is_some(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_with_names_are_not_tables() {
+        for sql in [
+            "WITH a AS (SELECT * FROM users) SELECT * FROM a",
+            "WITH a AS (SELECT * FROM users) SELECT * FROM A AS b JOIN \"a\" ON 1",
+            "WITH a AS (SELECT * FROM users), b AS (SELECT * FROM a) SELECT * FROM b",
+            "WITH b AS (SELECT * FROM a), a AS (SELECT * FROM users) SELECT * FROM b",
+            "WITH RECURSIVE a(n) AS (SELECT id FROM users UNION SELECT n + 1 FROM a) SELECT * FROM a",
+            "WITH a AS (SELECT * FROM users) SELECT 1 ORDER BY (SELECT id FROM a)",
+            "WITH a AS (SELECT 1) SELECT * FROM (SELECT * FROM users WHERE id IN (SELECT * FROM a))",
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert_eq!(sorted(&ops.read), ["users"], "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_with_names_do_not_hide_tables() {
+        for sql in [
+            // Outside the query that the clause belongs to
+            "SELECT (WITH users AS (SELECT 1) SELECT 1), name FROM users",
+            "SELECT * FROM users WHERE id IN (WITH users AS (SELECT 1) SELECT * FROM users)",
+            "SELECT * FROM (WITH users AS (SELECT 1) SELECT * FROM users) JOIN users",
+            // A name with a schema is always a table
+            "WITH users AS (SELECT 1) SELECT * FROM main.users",
+            // RETURNING reads the target
+            "WITH users AS (SELECT 1) DELETE FROM users RETURNING *",
+        ] {
+            let ops = extract_table_operations(sql).unwrap();
+            assert_eq!(sorted(&ops.read), ["users"], "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_with_names_do_not_hide_write_targets() {
+        let ops = extract_table_operations("WITH users AS (SELECT 1) DELETE FROM users").unwrap();
+        assert_eq!(sorted(&ops.write), ["users"]);
+    }
+
+    #[test]
+    fn test_parser_panic_is_an_error() {
+        for sql in ["SELECT a MATCH", "SELECT a REGEXP )"] {
+            assert!(extract_table_operations(sql).is_err(), "{sql}");
         }
     }
 }

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** dates in the public API are `jiff::Timestamp` instead of `chrono::DateTime<Utc>`, because `chrono` is no longer maintained. This affects `Session`, `SessionMessage`, `SessionSummary`, `SessionInfo`, `Grant` and `AgentEvent::SessionResumed`. Saved sessions and permission grants still load.
+- **Breaking:** `FileGrantStore` saves only grants with `Scope::Persistent` and ignores session grants already in its file. Version 0.6.0 labelled every approval from a prompt as a session grant, so users are asked again for those tools. Use the new `ToolCallAuthorizer::save_grant` to store a persistent grant; `grant_tool`, `grant_params` and `grant_params_hash` create session grants. A scope passed to `Agent::grant_tool_permission` or `Agent::grant_params_permission` is now kept.
 - The fetch tool extracts articles with `dom_smoothie` instead of the unmaintained `readability-rust`. Page titles now come from the page's title metadata, where some came from a heading before, and the extracted text can differ slightly.
 - **Breaking:** `FetchTool::new` reaches only public internet addresses and ignores proxy settings. Use the new `FetchTool::unrestricted` to fetch from local servers or through a proxy.
 - **Breaking:** `UseAwsInput` no longer has `profile_name`, which was ignored. Set the profile with `UseAwsToolBuilder::profile`. The AWS tool doesn't follow redirects.
@@ -52,9 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
+- An approval response can store a grant only for the tool call that is waiting. A grant for another tool or other parameters now denies the call and is not saved.
+- `FileGrantStore` no longer writes session approvals to its file, where they stayed valid after a restart.
 - The fetch tool refuses loopback, private, link-local and other non-public addresses, including after name resolution and redirects. Before, a prompt could make it read local services or cloud metadata.
 - The AWS tool checks the service and region it gets from the model. A crafted value could send a signed request, with its session token, to a host outside AWS.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
+- `sqlite_read_query` rejects every statement that would modify the database. It used to run `WITH ... DELETE`, `UPDATE` and `INSERT`, and pragmas that change the database or the connection, such as `PRAGMA user_version = 3` and `PRAGMA foreign_keys = OFF`. Only pragmas that report information are allowed now.
 
 ## [0.6.0] - 2026-11-04
 

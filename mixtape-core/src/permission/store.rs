@@ -1,6 +1,6 @@
 //! Grant storage trait and implementations.
 
-use super::grant::Grant;
+use super::grant::{Grant, Scope};
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,6 +33,9 @@ pub enum GrantStoreError {
 #[async_trait]
 pub trait GrantStore: Send + Sync {
     /// Save a grant to storage.
+    ///
+    /// Stores that outlive the process must not write grants with
+    /// [`Scope::Session`] to storage.
     async fn save(&self, grant: Grant) -> Result<(), GrantStoreError>;
 
     /// Load all grants for a specific tool.
@@ -130,8 +133,12 @@ impl GrantStore for MemoryGrantStore {
 
 /// File-based grant store.
 ///
-/// Grants are persisted to a JSON file. The file is created automatically
-/// when the first grant is stored.
+/// Grants with [`Scope::Persistent`] are written to a JSON file, which is created
+/// when the first one is stored. Grants with [`Scope::Session`], the default, are
+/// kept in memory only.
+///
+/// Session grants found in the file are ignored. Version 0.6.0 and earlier wrote
+/// every grant to the file and labelled approvals from a prompt as session grants.
 pub struct FileGrantStore {
     path: PathBuf,
     cache: RwLock<Option<HashMap<String, Vec<Grant>>>>,
@@ -141,7 +148,7 @@ impl FileGrantStore {
     /// Create a new file-based store at the given path.
     ///
     /// The file does not need to exist - it will be created when
-    /// the first grant is saved.
+    /// the first persistent grant is saved.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
@@ -156,7 +163,7 @@ impl FileGrantStore {
             return Ok(());
         }
 
-        let grants = if self.path.exists() {
+        let mut grants: HashMap<String, Vec<Grant>> = if self.path.exists() {
             let contents = std::fs::read_to_string(&self.path)?;
             if contents.trim().is_empty() {
                 HashMap::new()
@@ -167,21 +174,37 @@ impl FileGrantStore {
             HashMap::new()
         };
 
+        for tool_grants in grants.values_mut() {
+            tool_grants.retain(|grant| grant.scope == Scope::Persistent);
+        }
+
         *cache = Some(grants);
         Ok(())
     }
 
-    /// Write cache to file.
+    /// Write the persistent grants in the cache to file.
     fn flush(&self) -> Result<(), GrantStoreError> {
         let cache = self.cache.read().expect("RwLock poisoned");
         if let Some(ref grants) = *cache {
+            let persistent: HashMap<&str, Vec<&Grant>> = grants
+                .iter()
+                .map(|(tool, tool_grants)| {
+                    let tool_grants = tool_grants
+                        .iter()
+                        .filter(|grant| grant.scope == Scope::Persistent)
+                        .collect::<Vec<_>>();
+                    (tool.as_str(), tool_grants)
+                })
+                .filter(|(_, tool_grants)| !tool_grants.is_empty())
+                .collect();
+
             // Create parent directories if needed
             if let Some(parent) = self.path.parent() {
                 if !parent.exists() {
                     std::fs::create_dir_all(parent)?;
                 }
             }
-            let json = serde_json::to_string_pretty(grants)?;
+            let json = serde_json::to_string_pretty(&persistent)?;
             std::fs::write(&self.path, json)?;
         }
         Ok(())
@@ -192,13 +215,17 @@ impl FileGrantStore {
 impl GrantStore for FileGrantStore {
     async fn save(&self, grant: Grant) -> Result<(), GrantStoreError> {
         self.ensure_loaded()?;
+        let scope = grant.scope;
         {
             let mut cache = self.cache.write().expect("RwLock poisoned");
             if let Some(ref mut grants) = *cache {
                 grants.entry(grant.tool.clone()).or_default().push(grant);
             }
         }
-        self.flush()
+        match scope {
+            Scope::Session => Ok(()),
+            Scope::Persistent => self.flush(),
+        }
     }
 
     async fn load(&self, tool: &str) -> Result<Vec<Grant>, GrantStoreError> {
@@ -356,7 +383,10 @@ mod tests {
         assert!(store.load("test").await.unwrap().is_empty());
 
         // Save a grant
-        store.save(Grant::tool("test")).await.unwrap();
+        store
+            .save(Grant::tool("test").with_scope(Scope::Persistent))
+            .await
+            .unwrap();
 
         // File should exist now
         assert!(path.exists());
@@ -377,7 +407,10 @@ mod tests {
         let path = temp_dir.path().join("nested/dir/grants.json");
 
         let store = FileGrantStore::new(&path);
-        store.save(Grant::tool("test")).await.unwrap();
+        store
+            .save(Grant::tool("test").with_scope(Scope::Persistent))
+            .await
+            .unwrap();
 
         assert!(path.exists());
     }
@@ -394,7 +427,53 @@ mod tests {
         assert!(store.load("test").await.unwrap().is_empty());
 
         // Can still save
-        store.save(Grant::tool("test")).await.unwrap();
+        store
+            .save(Grant::tool("test").with_scope(Scope::Persistent))
+            .await
+            .unwrap();
         assert_eq!(store.load("test").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_file_store_keeps_session_grants_out_of_file() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let path = temp_dir.path().join("grants.json");
+        let store = FileGrantStore::new(&path);
+
+        store.save(Grant::tool("session")).await.unwrap();
+        assert!(!path.exists());
+
+        // Writing a persistent grant must not write the session grant with it
+        store
+            .save(Grant::tool("persistent").with_scope(Scope::Persistent))
+            .await
+            .unwrap();
+        assert_eq!(store.load("session").await.unwrap().len(), 1);
+
+        let reopened = FileGrantStore::new(&path);
+        assert!(reopened.load("session").await.unwrap().is_empty());
+        assert_eq!(reopened.load("persistent").await.unwrap().len(), 1);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("session"));
+    }
+
+    #[tokio::test]
+    async fn test_file_store_ignores_session_grants_saved_by_0_6() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let path = temp_dir.path().join("grants.json");
+        std::fs::write(
+            &path,
+            r#"{"shell": [
+                {"tool": "shell", "params_hash": null, "scope": "Session", "created_at": "2026-01-01T00:00:00Z"},
+                {"tool": "shell", "params_hash": "abc", "scope": "Persistent", "created_at": "2026-01-01T00:00:00Z"}
+            ]}"#,
+        )
+        .unwrap();
+
+        let grants = FileGrantStore::new(&path).load("shell").await.unwrap();
+
+        assert_eq!(
+            grants,
+            [Grant::exact("shell", "abc").with_scope(Scope::Persistent)]
+        );
     }
 }

@@ -121,12 +121,20 @@ impl ToolCallAuthorizer {
         self.policy
     }
 
-    /// Grant permission to use a tool (any parameters).
+    /// Save a grant, keeping its [`Scope`](super::Scope).
+    ///
+    /// Use this with [`Scope::Persistent`](super::Scope::Persistent) to remember a grant
+    /// after the process exits. The other `grant_*` methods create session grants.
+    pub async fn save_grant(&self, grant: Grant) -> Result<(), GrantStoreError> {
+        self.store.save(grant).await
+    }
+
+    /// Grant permission to use a tool (any parameters) for this session.
     pub async fn grant_tool(&self, tool: &str) -> Result<(), GrantStoreError> {
         self.store.save(Grant::tool(tool)).await
     }
 
-    /// Grant permission for specific parameters.
+    /// Grant permission for specific parameters for this session.
     ///
     /// The params are hashed internally using canonical JSON.
     pub async fn grant_params(&self, tool: &str, params: &Value) -> Result<(), GrantStoreError> {
@@ -134,7 +142,7 @@ impl ToolCallAuthorizer {
         self.store.save(Grant::exact(tool, hash)).await
     }
 
-    /// Grant permission using a pre-computed hash.
+    /// Grant permission using a pre-computed hash for this session.
     pub async fn grant_params_hash(
         &self,
         tool: &str,

@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use crate::events::AgentEvent;
-use crate::types::{Message, StopReason, ToolDefinition};
+use crate::types::{Message, Role, StopReason, ToolDefinition, ToolResultBlock, ToolResultStatus};
 
 use super::context::{build_effective_prompt, resolve_context, ContextLoadResult, PathVariables};
 use super::helpers::extract_text_response;
@@ -38,6 +38,10 @@ impl Agent {
     /// - `MaxTokensExceeded` - Response hit token limit
     /// - `ContentFiltered` - Response was filtered
     /// - `ToolDenied` - Tool execution was denied by user/policy
+    ///
+    /// # Cancellation
+    ///
+    /// Drop the returned future to cancel the run. The agent can then run again.
     pub async fn run(&self, user_message: &str) -> Result<AgentResponse, AgentError> {
         let run_start = Instant::now();
 
@@ -92,6 +96,8 @@ impl Agent {
         let mut session_tool_calls: Vec<ToolCall> = Vec::new();
         #[cfg(feature = "session")]
         let mut session_tool_results: Vec<ToolResult> = Vec::new();
+
+        self.close_interrupted_turn();
 
         // Add new user message to conversation manager
         self.conversation_manager
@@ -259,6 +265,36 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// Complete the history if the previous run stopped before the model's final answer.
+    ///
+    /// A run stops early when it fails, or when its future is dropped to cancel it.
+    /// Providers reject a tool call without a result, and some reject two user messages in
+    /// a row.
+    fn close_interrupted_turn(&self) {
+        let mut conversation = self.conversation_manager.write();
+        let Some(last) = conversation.all_messages().last() else {
+            return;
+        };
+
+        let results: Vec<ToolResultBlock> = last
+            .tool_uses()
+            .into_iter()
+            .map(|tool_use| ToolResultBlock {
+                tool_use_id: tool_use.id.clone(),
+                content: crate::tool::ToolResult::text(
+                    "The run was interrupted before this tool call returned a result.",
+                ),
+                status: ToolResultStatus::Error,
+            })
+            .collect();
+        if !results.is_empty() {
+            conversation.add_message(Message::tool_results(results));
+        } else if last.role != Role::User {
+            return;
+        }
+        conversation.add_message(Message::assistant("[The run was interrupted.]"));
     }
 
     /// Finalize a successful run, saving session if configured

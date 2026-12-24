@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use agent_client_protocol::{
     PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
@@ -18,6 +18,15 @@ pub(crate) struct PermissionBridgeRequest {
     pub tool_name: String,
     pub params: Value,
     pub agent: Arc<Agent>,
+    /// Alive as long as the run that made the request.
+    pub run: Weak<()>,
+}
+
+impl PermissionBridgeRequest {
+    /// Whether the run still waits for an answer.
+    pub fn is_pending(&self) -> bool {
+        self.run.strong_count() > 0
+    }
 }
 
 /// Well-known permission option IDs.

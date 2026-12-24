@@ -225,6 +225,8 @@ impl Agent {
         // Register pending authorization
         {
             let mut pending = self.pending_authorizations.write().await;
+            // Forget requests of runs that were cancelled
+            pending.retain(|_, tx| !tx.is_closed());
             pending.insert(proposal_id.clone(), tx);
         }
 

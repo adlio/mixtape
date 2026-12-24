@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
+- Cancelling in an ACP editor stops the agent and its pending approvals. Before, it only closed the session, and the agent kept calling tools. The prompt now returns `cancelled` and the session stays usable.
+- An agent can run again after a run failed or its future was dropped. The next run completes the history, which providers could otherwise reject.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
 - Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.

@@ -116,42 +116,49 @@ async fn get_after_overwrite_returns_latest_agent() {
 }
 
 // ---------------------------------------------------------------------------
-// SessionManager::remove
+// SessionManager::spawn_run and cancel
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn remove_existing_session_returns_agent() {
+async fn missing_session_has_no_runs() {
     let mgr = SessionManager::new();
-    let agent = make_agent().await;
-
-    mgr.insert("sess-rm".to_string(), Arc::clone(&agent));
-    let removed = mgr.remove("sess-rm");
-
-    assert!(removed.is_some(), "remove should return the agent");
-    assert!(
-        Arc::ptr_eq(&agent, &removed.unwrap()),
-        "removed agent should match what was inserted"
-    );
-}
-
-#[test]
-fn remove_missing_session_returns_none() {
-    let mgr = SessionManager::new();
-    assert!(mgr.remove("never-existed").is_none());
+    assert!(mgr.spawn_run("never-existed", |_| async {}).is_none());
+    assert!(!mgr.cancel("never-existed"));
 }
 
 #[tokio::test]
-async fn remove_makes_session_inaccessible() {
+async fn runs_of_one_session_wait_for_each_other() {
     let mgr = SessionManager::new();
-    let agent = make_agent().await;
+    mgr.insert("sess".to_string(), make_agent().await);
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
 
-    mgr.insert("sess-del".to_string(), agent);
-    mgr.remove("sess-del");
+    let first = mgr.spawn_run("sess", |_| released).unwrap();
+    let second = mgr.spawn_run("sess", |_| async {}).unwrap();
+    tokio::task::yield_now().await;
+    assert!(!second.is_finished());
 
-    assert!(
-        mgr.get("sess-del").is_none(),
-        "session should not be accessible after removal"
-    );
+    release.send(()).unwrap();
+    first.await.unwrap().unwrap();
+    second.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_stops_active_and_waiting_runs_of_that_session_only() {
+    let mgr = SessionManager::new();
+    mgr.insert("sess".to_string(), make_agent().await);
+    mgr.insert("other".to_string(), make_agent().await);
+
+    let active = mgr.spawn_run("sess", |_| std::future::pending::<()>());
+    let waiting = mgr.spawn_run("sess", |_| async {});
+    let other = mgr.spawn_run("other", |_| async {});
+    assert!(mgr.cancel("sess"));
+
+    assert!(active.unwrap().await.unwrap_err().is_cancelled());
+    assert!(waiting.unwrap().await.unwrap_err().is_cancelled());
+    other.unwrap().await.unwrap();
+
+    // The session can run again
+    mgr.spawn_run("sess", |_| async {}).unwrap().await.unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -169,9 +176,4 @@ async fn multiple_sessions_coexist() {
 
     assert!(Arc::ptr_eq(&a, &mgr.get("alpha").unwrap()));
     assert!(Arc::ptr_eq(&b, &mgr.get("beta").unwrap()));
-
-    // Removing one does not disturb the other
-    mgr.remove("alpha");
-    assert!(mgr.get("alpha").is_none());
-    assert!(mgr.get("beta").is_some());
 }

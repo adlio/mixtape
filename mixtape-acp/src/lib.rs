@@ -97,6 +97,11 @@ pub async fn serve_stdio(server: MixtapeAcpServer) -> Result<(), AcpError> {
                             let _ = conn.session_notification(notification).await;
                         }
                         Some(req) = permission_rx.recv() => {
+                            // The run can be cancelled while its request is queued
+                            if !req.is_pending() {
+                                continue;
+                            }
+
                             let tool_call = build_permission_tool_call(
                                 &req.proposal_id,
                                 &req.params,

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use agent_client_protocol::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock as AcpContentBlock,
@@ -60,80 +60,106 @@ impl agent_client_protocol::Agent for MixtapeAcpAgent {
 
     async fn prompt(&self, args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
         let session_id_str = args.session_id.to_string();
-        let agent = self
-            .sessions
-            .get(&session_id_str)
-            .ok_or_else(|| AcpError::SessionNotFound(session_id_str))?;
-
         let text = extract_text_from_prompt(&args.prompt);
-
+        let session_id = args.session_id;
         let notification_tx = self.notification_tx.clone();
         let permission_tx = self.permission_tx.clone();
-        let session_id = args.session_id.clone();
-        let agent_for_hook = Arc::clone(&agent);
 
-        // Hook that forwards agent events to the relay task.
-        //
-        // Notifications are fire-and-forget. Permission requests carry the
-        // Arc<Agent> so the relay task can call agent.respond_to_authorization()
-        // after the IDE responds — this is what closes the loop back to the
-        // agent's request_authorization() which is blocking on an mpsc::recv().
-        let hook_id = agent.add_hook(move |event: &mixtape_core::AgentEvent| {
-            if let Some(update) = agent_event_to_session_update(event) {
-                let msg = NotificationMessage {
-                    session_id: session_id.clone(),
-                    update,
-                };
-                let _ = notification_tx.send(msg);
-            }
+        // The run is spawned on the multi-threaded runtime (Agent::run is Send)
+        let run = self
+            .sessions
+            .spawn_run(&session_id_str, move |agent| async move {
+                let run_alive = Arc::new(());
+                let _hook = forward_events(
+                    &agent,
+                    session_id,
+                    notification_tx,
+                    permission_tx,
+                    Arc::downgrade(&run_alive),
+                );
+                agent.run(&text).await
+            })
+            .ok_or_else(|| AcpError::SessionNotFound(session_id_str))?;
 
-            if let mixtape_core::AgentEvent::PermissionRequired {
-                proposal_id,
-                tool_name,
-                params,
-                ..
-            } = event
-            {
-                let req = PermissionBridgeRequest {
-                    session_id: session_id.clone(),
-                    proposal_id: proposal_id.clone(),
-                    tool_name: tool_name.clone(),
-                    params: params.clone(),
-                    agent: Arc::clone(&agent_for_hook),
-                };
-                let _ = permission_tx.send(req);
-            }
-        });
-
-        // Spawn the agent run on the multi-threaded runtime (Agent::run is Send)
-        let agent_clone = Arc::clone(&agent);
-        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
-
-        tokio::spawn(async move {
-            let result = agent_clone.run(&text).await;
-            let _ = result_tx.send(result);
-        });
-
-        let run_result = result_rx
-            .await
-            .map_err(|_| AcpError::Internal("Agent task dropped".to_string()))?;
-
-        agent.remove_hook(hook_id);
-
-        match run_result {
-            Ok(_) => Ok(PromptResponse::new(StopReason::EndTurn)),
-            Err(ref e) => agent_error_to_stop_reason(e).map(PromptResponse::new),
+        match run.await {
+            Ok(Ok(_)) => Ok(PromptResponse::new(StopReason::EndTurn)),
+            Ok(Err(ref e)) => agent_error_to_stop_reason(e).map(PromptResponse::new),
+            Err(e) if e.is_cancelled() => Ok(PromptResponse::new(StopReason::Cancelled)),
+            Err(e) => Err(AcpError::Internal(format!("Agent task failed: {}", e)).into()),
         }
     }
 
+    /// Stop the session's run, including tool calls and pending approvals.
+    ///
+    /// The prompt then returns `StopReason::Cancelled`. The session stays usable. Work that
+    /// a tool has handed to another process or thread can still finish.
     async fn cancel(&self, args: CancelNotification) -> agent_client_protocol::Result<()> {
         let session_id_str = args.session_id.to_string();
-        if self.sessions.remove(&session_id_str).is_some() {
-            log::info!("Session {} cancelled and removed", session_id_str);
+        if self.sessions.cancel(&session_id_str) {
+            log::info!("Session {} cancelled", session_id_str);
         } else {
             log::warn!("Cancel requested for unknown session {}", session_id_str);
         }
         Ok(())
+    }
+}
+
+/// Removes its hook from the agent when dropped, also when the run is cancelled.
+struct HookGuard {
+    agent: Arc<mixtape_core::Agent>,
+    id: mixtape_core::HookId,
+}
+
+impl Drop for HookGuard {
+    fn drop(&mut self) {
+        self.agent.remove_hook(self.id);
+    }
+}
+
+/// Forward agent events to the relay task until the returned guard is dropped.
+///
+/// Notifications are fire-and-forget. Permission requests carry the
+/// Arc<Agent> so the relay task can call agent.respond_to_authorization()
+/// after the IDE responds — this is what closes the loop back to the
+/// agent's request_authorization() which is blocking on an mpsc::recv().
+fn forward_events(
+    agent: &Arc<mixtape_core::Agent>,
+    session_id: SessionId,
+    notification_tx: mpsc::UnboundedSender<NotificationMessage>,
+    permission_tx: mpsc::UnboundedSender<PermissionBridgeRequest>,
+    run: Weak<()>,
+) -> HookGuard {
+    let agent_for_hook = Arc::clone(agent);
+    let id = agent.add_hook(move |event: &mixtape_core::AgentEvent| {
+        if let Some(update) = agent_event_to_session_update(event) {
+            let msg = NotificationMessage {
+                session_id: session_id.clone(),
+                update,
+            };
+            let _ = notification_tx.send(msg);
+        }
+
+        if let mixtape_core::AgentEvent::PermissionRequired {
+            proposal_id,
+            tool_name,
+            params,
+            ..
+        } = event
+        {
+            let req = PermissionBridgeRequest {
+                session_id: session_id.clone(),
+                proposal_id: proposal_id.clone(),
+                tool_name: tool_name.clone(),
+                params: params.clone(),
+                agent: Arc::clone(&agent_for_hook),
+                run: run.clone(),
+            };
+            let _ = permission_tx.send(req);
+        }
+    });
+    HookGuard {
+        agent: Arc::clone(agent),
+        id,
     }
 }
 
@@ -151,7 +177,9 @@ fn extract_text_from_prompt(content: &[AcpContentBlock]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::time::Duration;
 
     // Bring the ACP Agent trait into scope so its methods are callable on MixtapeAcpAgent.
     // Aliased to avoid collision with mixtape_core::Agent which is also used below.
@@ -161,7 +189,7 @@ mod tests {
         ImageContent, InitializeRequest, NewSessionRequest, PromptRequest, ProtocolVersion,
         SessionId, StopReason, TextContent,
     };
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, Notify};
 
     use mixtape_core::{
         provider::{ModelProvider, ProviderError},
@@ -312,27 +340,133 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // cancel — removes existing session, tolerates unknown session
+    // cancel — stops the run, keeps the session, tolerates unknown session
     // ------------------------------------------------------------------
 
+    /// Runs a prompt, cancels it once `started` fires, and returns the stop reason.
+    async fn prompt_and_cancel(
+        adapter: &MixtapeAcpAgent,
+        session_id: &SessionId,
+        started: impl std::future::Future,
+    ) -> StopReason {
+        let prompt = adapter.prompt(PromptRequest::new(
+            session_id.clone(),
+            vec![AcpContentBlock::Text(TextContent::new("go"))],
+        ));
+        let cancel = async {
+            started.await;
+            let cancel = CancelNotification::new(session_id.clone());
+            adapter.cancel(cancel).await.unwrap();
+        };
+        let both = async { tokio::join!(prompt, cancel).0 };
+        tokio::time::timeout(Duration::from_secs(5), both)
+            .await
+            .expect("cancel should end the prompt")
+            .unwrap()
+            .stop_reason
+    }
+
+    struct SlowTool {
+        started: Arc<Notify>,
+        finished: Arc<AtomicBool>,
+    }
+
+    impl mixtape_core::Tool for SlowTool {
+        type Input = serde_json::Value;
+
+        fn name(&self) -> &str {
+            "slow"
+        }
+
+        fn description(&self) -> &str {
+            "Runs for a while"
+        }
+
+        async fn execute(
+            &self,
+            _input: serde_json::Value,
+        ) -> Result<mixtape_core::ToolResult, mixtape_core::ToolError> {
+            self.started.notify_one();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            self.finished.store(true, Ordering::SeqCst);
+            Ok("done".into())
+        }
+    }
+
     #[tokio::test]
-    async fn cancel_removes_known_session() {
-        let adapter = make_adapter();
-        let session_resp = adapter
-            .new_session(NewSessionRequest::new("/tmp"))
+    async fn cancel_stops_running_tool_and_keeps_session_usable() {
+        let started = Arc::new(Notify::new());
+        let finished = Arc::new(AtomicBool::new(false));
+        let agent = mixtape_core::Agent::builder()
+            .provider(
+                mixtape_core::test_utils::MockProvider::new()
+                    .with_tool_use("slow", serde_json::json!({}))
+                    .with_text("next answer"),
+            )
+            .add_trusted_tool(SlowTool {
+                started: started.clone(),
+                finished: finished.clone(),
+            })
+            .build()
             .await
             .unwrap();
-        let session_id = session_resp.session_id.clone();
+        let adapter = make_adapter();
+        adapter.sessions.insert("s".to_string(), Arc::new(agent));
+        let session_id = SessionId::from("s".to_string());
 
-        assert!(adapter.sessions.get(&session_id.to_string()).is_some());
+        let stop_reason = prompt_and_cancel(&adapter, &session_id, started.notified()).await;
 
-        let cancel = CancelNotification::new(session_id.clone());
-        adapter.cancel(cancel).await.expect("cancel should succeed");
-
+        assert_eq!(stop_reason, StopReason::Cancelled);
+        tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(
-            adapter.sessions.get(&session_id.to_string()).is_none(),
-            "session should be removed after cancel"
+            !finished.load(Ordering::SeqCst),
+            "the tool should not finish"
         );
+
+        let prompt = PromptRequest::new(session_id, vec![text_block("again")]);
+        let response = adapter.prompt(prompt).await.unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_pending_approval() {
+        let agent = mixtape_core::Agent::builder()
+            .provider(
+                mixtape_core::test_utils::MockProvider::new()
+                    .with_tool_use("slow", serde_json::json!({})),
+            )
+            .add_tool(SlowTool {
+                started: Arc::default(),
+                finished: Arc::default(),
+            })
+            .interactive()
+            .build()
+            .await
+            .unwrap();
+        let (permission_tx, mut permission_rx) = mpsc::unbounded_channel();
+        let adapter = MixtapeAcpAgent {
+            permission_tx,
+            ..make_adapter()
+        };
+        adapter.sessions.insert("s".to_string(), Arc::new(agent));
+
+        let mut request = None;
+        let stop_reason = prompt_and_cancel(&adapter, &SessionId::from("s".to_string()), async {
+            request = permission_rx.recv().await;
+        })
+        .await;
+
+        assert_eq!(stop_reason, StopReason::Cancelled);
+        let request = request.unwrap();
+        assert!(!request.is_pending(), "the relay should not ask the user");
+        let answer = request
+            .agent
+            .respond_to_authorization(
+                &request.proposal_id,
+                mixtape_core::AuthorizationResponse::Once,
+            )
+            .await;
+        assert!(answer.is_err(), "a late approval should have no effect");
     }
 
     #[tokio::test]

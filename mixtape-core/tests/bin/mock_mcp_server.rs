@@ -3,7 +3,8 @@
 //! This implements a minimal MCP server that responds to:
 //! - initialize: Returns server capabilities
 //! - tools/list: Returns mock tools (echo, add, fail)
-//! - tools/call: Executes mock tools
+//! - tools/call: Executes mock tools, and `env`, which lists the names of the environment
+//!   variables
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -146,6 +147,16 @@ fn handle_call_tool(id: Option<Value>, params: &Value) -> Option<JsonRpcResponse
                 "isError": true
             }),
         )),
+        "env" => {
+            let names: Vec<String> = std::env::vars().map(|(name, _)| name).collect();
+            Some(JsonRpcResponse::success(
+                id,
+                json!({
+                    "content": [{"type": "text", "text": names.join(",")}],
+                    "isError": false
+                }),
+            ))
+        }
         _ => Some(JsonRpcResponse::error(
             id,
             -32601,

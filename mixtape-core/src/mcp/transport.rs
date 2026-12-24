@@ -26,7 +26,8 @@ impl McpServerConfig {
     /// Create a new MCP server configuration
     ///
     /// By default, tools are namespaced with the server name (e.g., "chrome_search").
-    /// Use `.without_namespace()` to disable this behavior.
+    /// Use `.without_namespace()` to disable this behavior. Characters that model providers
+    /// don't accept in a tool name, such as spaces and dots, become underscores.
     ///
     /// # Example
     /// ```
@@ -39,7 +40,14 @@ impl McpServerConfig {
     /// ```
     pub fn new(name: impl Into<String>, transport: impl Into<McpTransport>) -> Self {
         let name = name.into();
-        let namespace = format!("{}_", name);
+        let namespace: String = name
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+                _ => '_',
+            })
+            .chain(['_'])
+            .collect();
         Self {
             name,
             transport: transport.into(),
@@ -152,12 +160,15 @@ pub enum McpTransport {
     /// Spawn a child process and communicate via stdio
     ///
     /// This is the most common transport for local MCP servers installed via npm.
+    ///
+    /// The process doesn't inherit this process's environment, which can hold credentials.
+    /// It gets only basic variables such as `PATH`, `HOME` and the locale, and those in `env`.
     Stdio {
         /// Command to execute (e.g., "npx", "python", "node")
         command: String,
         /// Command-line arguments
         args: Vec<String>,
-        /// Environment variables to pass to the process
+        /// Environment variables to pass to the process, in addition to the basic ones
         env: HashMap<String, String>,
     },
     /// Connect to an HTTP endpoint using Streamable HTTP transport
@@ -241,6 +252,17 @@ impl StdioBuilder {
     }
 
     /// Set a single environment variable
+    ///
+    /// The server doesn't inherit variables such as API keys or proxy settings. Pass the ones
+    /// that it needs:
+    ///
+    /// ```
+    /// # use mixtape_core::mcp::McpTransport;
+    /// let mut transport = McpTransport::stdio("github-mcp-server");
+    /// if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+    ///     transport = transport.env("GITHUB_TOKEN", token);
+    /// }
+    /// ```
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.insert(key.into(), value.into());
         self

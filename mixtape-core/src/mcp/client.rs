@@ -14,6 +14,34 @@ use reqwest_mcp::{redirect, StatusCode};
 
 const MAX_REDIRECTS: usize = 10;
 
+/// Variables that a local server inherits. Others can hold credentials that the server has no
+/// need for, so they are passed only if the configuration sets them.
+#[cfg(not(windows))]
+const INHERITED_ENV_VARS: &[&str] = &[
+    "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ",
+    "USER",
+];
+#[cfg(windows)]
+const INHERITED_ENV_VARS: &[&str] = &[
+    "APPDATA",
+    "COMSPEC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
+];
+
 /// Follow only same-origin 307 and 308 redirects.
 ///
 /// Other redirects would send configured headers, which often hold credentials,
@@ -86,7 +114,12 @@ impl McpClient {
                     cmd.arg(arg);
                 }
 
-                // Add environment variables
+                cmd.env_clear();
+                for name in INHERITED_ENV_VARS {
+                    if let Some(value) = std::env::var_os(name) {
+                        cmd.env(name, value);
+                    }
+                }
                 for (key, value) in env {
                     cmd.env(key, value);
                 }

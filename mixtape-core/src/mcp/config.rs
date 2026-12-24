@@ -21,7 +21,8 @@ pub struct McpServerEntry {
     pub command: Option<String>,
     /// Command-line arguments (for stdio)
     pub args: Option<Vec<String>>,
-    /// Environment variables
+    /// Environment variables. The server doesn't inherit others, except basic ones such as
+    /// `PATH`. To pass one on, use `"NAME": "${NAME}"`.
     pub env: Option<HashMap<String, String>>,
     /// Server URL (for http/sse)
     pub url: Option<String>,

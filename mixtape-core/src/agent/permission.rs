@@ -65,7 +65,9 @@ impl Agent {
 
     /// Respond to an authorization request with a choice.
     ///
-    /// Use this to respond to [`crate::AgentEvent::PermissionRequired`] events.
+    /// Use this to respond to [`crate::AgentEvent::PermissionRequired`] events. A
+    /// [`AuthorizationResponse::Trust`] grant must match the tool and parameters of the
+    /// request, or the call is denied and the grant is not saved.
     pub async fn respond_to_authorization(
         &self,
         proposal_id: &str,
@@ -86,6 +88,7 @@ impl Agent {
     /// Grant permission to trust this tool entirely.
     ///
     /// This saves a tool-wide grant that will auto-authorize all future calls.
+    /// `tool_name` must be the tool in the request, or the call is denied.
     pub async fn grant_tool_permission(
         &self,
         proposal_id: &str,
@@ -99,7 +102,8 @@ impl Agent {
 
     /// Grant permission for this exact call.
     ///
-    /// This saves an exact-match grant for the specific parameters.
+    /// This saves an exact-match grant for the specific parameters. `tool_name` and
+    /// `params_hash` must be the ones in the request, or the call is denied.
     pub async fn grant_params_permission(
         &self,
         proposal_id: &str,

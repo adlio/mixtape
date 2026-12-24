@@ -8,6 +8,7 @@ mod input;
 mod presentation;
 mod spinner;
 mod status;
+mod text;
 
 use crate::error::CliError;
 use commands::{handle_special_command, SpecialCommandResult};
@@ -18,6 +19,7 @@ use rustyline::error::ReadlineError;
 use rustyline::{Cmd, Editor, KeyEvent};
 use spinner::Spinner;
 use status::{clear_status_line, update_status_line};
+use text::escape_controls_except_style;
 
 use mixtape_core::{Agent, AgentError, AgentEvent, AgentResponse, AuthorizationResponse};
 use serde_json::Value;
@@ -167,11 +169,17 @@ pub async fn run_cli(agent: Agent) -> Result<(), CliError> {
 
                 match result {
                     Ok(response) => {
-                        println!("\n{}\n", response);
+                        println!(
+                            "\n{}\x1b[0m\n",
+                            escape_controls_except_style(&response.to_string())
+                        );
                         update_status_line(&agent);
                     }
                     Err(e) => {
-                        eprintln!("❌ Error: {}\n", e);
+                        eprintln!(
+                            "❌ Error: {}\n",
+                            escape_controls_except_style(&e.to_string())
+                        );
                         update_status_line(&agent);
                     }
                 }
@@ -249,6 +257,7 @@ async fn run_with_permissions<F: formatter::ToolFormatter>(
                     tool_name: tool_name.clone(),
                     tool_use_id: proposal_id.clone(),
                     params_hash: params_hash.clone(),
+                    params,
                     formatted_display,
                 };
 

@@ -12,7 +12,9 @@
 //! - Paths are resolved relative to `base_path` (or used directly if absolute)
 //! - The resolved path is canonicalized to eliminate `..`, `.`, and symlinks
 //! - The canonical path must start with the canonical `base_path`
-//! - For non-existent paths, the nearest existing ancestor is validated instead
+//! - For non-existent paths, the nearest existing ancestor is validated instead, and
+//!   `..` is rejected in the part that does not exist
+//! - Broken symlinks are rejected, because writing to one creates its target
 //!
 //! This means symlinks that point outside `base_path` are rejected, and crafted
 //! paths like `subdir/../../../etc/passwd` are caught after canonicalization.
@@ -76,6 +78,7 @@ pub use write_file::WriteFileTool;
 
 use mixtape_core::tool::{box_tool, DynTool};
 use mixtape_core::ToolError;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Validates that a path is within the base directory, preventing directory traversal attacks.
@@ -91,17 +94,19 @@ use std::path::{Path, PathBuf};
 ///
 /// # Returns
 ///
-/// * `Ok(PathBuf)` - The validated path, canonicalized if the file exists
+/// * `Ok(PathBuf)` - The validated path. The part that exists is canonicalized, and any
+///   names that don't exist yet are appended to it
 /// * `Err(ToolError::PathValidation)` - If the path escapes the base directory
 ///
 /// # Security Properties
 ///
 /// - **Symlink resolution**: Symlinks are resolved via canonicalization, so a symlink
-///   pointing outside `base_path` will be rejected
+///   pointing outside `base_path` will be rejected. Broken symlinks are always rejected
 /// - **Parent traversal**: Paths like `foo/../../../etc` are caught after canonicalization
 /// - **Absolute paths**: Absolute paths outside `base_path` are rejected
 /// - **Non-existent paths**: For paths that don't exist yet (e.g., for write operations),
-///   the nearest existing ancestor is validated instead
+///   the nearest existing ancestor is validated instead. `..` is rejected after a
+///   directory that doesn't exist
 ///
 /// # Example
 ///
@@ -124,86 +129,63 @@ use std::path::{Path, PathBuf};
 /// assert!(result.is_err());
 /// ```
 pub fn validate_path(base_path: &Path, target_path: &Path) -> Result<PathBuf, ToolError> {
-    let full_path = if target_path.is_absolute() {
-        target_path.to_path_buf()
-    } else {
-        base_path.join(target_path)
-    };
+    let canonical_base = base_path.canonicalize().map_err(|e| {
+        ToolError::PathValidation(format!(
+            "Failed to canonicalize base path '{}': {}",
+            base_path.display(),
+            e
+        ))
+    })?;
 
-    // Try to canonicalize if the file exists
-    if full_path.exists() {
-        let canonical = full_path.canonicalize().map_err(|e| {
-            ToolError::PathValidation(format!(
-                "Failed to canonicalize '{}': {}",
-                full_path.display(),
-                e
-            ))
-        })?;
+    // An absolute target replaces the base here; the checks below still apply to it.
+    let full_path = canonical_base.join(target_path);
 
-        // Canonicalize base path for comparison
-        let canonical_base = base_path.canonicalize().map_err(|e| {
-            ToolError::PathValidation(format!(
-                "Failed to canonicalize base path '{}': {}",
-                base_path.display(),
-                e
-            ))
-        })?;
-
-        if !canonical.starts_with(&canonical_base) {
+    // Walk up to the nearest ancestor that exists, collecting the names that don't.
+    // `symlink_metadata` is used instead of `exists` because `exists` is false for a
+    // dangling symlink, and a write would follow that link.
+    let mut existing = full_path.as_path();
+    let mut missing = Vec::new();
+    while let Err(e) = existing.symlink_metadata() {
+        if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
             return Err(ToolError::PathValidation(format!(
-                "Path '{}' escapes base directory '{}' (resolved to '{}')",
-                target_path.display(),
-                canonical_base.display(),
-                canonical.display()
+                "Failed to check '{}': {}",
+                existing.display(),
+                e
             )));
         }
 
-        Ok(canonical)
-    } else {
-        // For non-existent paths, verify the parent is within base
-        let mut check_path = full_path.clone();
-
-        // Find the first existing ancestor
-        while !check_path.exists() {
-            match check_path.parent() {
-                Some(parent) => check_path = parent.to_path_buf(),
-                None => {
-                    return Err(ToolError::PathValidation(format!(
-                        "Invalid path '{}': no valid parent directory exists",
-                        target_path.display()
-                    )))
-                }
-            }
-        }
-
-        // Canonicalize the existing ancestor and verify it's within base
-        let canonical_ancestor = check_path.canonicalize().map_err(|e| {
-            ToolError::PathValidation(format!(
-                "Failed to canonicalize ancestor '{}': {}",
-                check_path.display(),
-                e
-            ))
-        })?;
-
-        let canonical_base = base_path.canonicalize().map_err(|e| {
-            ToolError::PathValidation(format!(
-                "Failed to canonicalize base path '{}': {}",
-                base_path.display(),
-                e
-            ))
-        })?;
-
-        if !canonical_ancestor.starts_with(&canonical_base) {
+        // `file_name` is `None` for `..`. What `..` means below a missing directory
+        // changes once that directory is created, so it can't be checked up front.
+        let (Some(name), Some(parent)) = (existing.file_name(), existing.parent()) else {
             return Err(ToolError::PathValidation(format!(
-                "Path '{}' escapes base directory '{}' (nearest ancestor '{}' is outside)",
-                target_path.display(),
-                canonical_base.display(),
-                canonical_ancestor.display()
+                "Invalid path '{}': '..' cannot follow a directory that does not exist",
+                target_path.display()
             )));
-        }
-
-        Ok(full_path)
+        };
+        missing.push(name);
+        existing = parent;
     }
+
+    let canonical = existing.canonicalize().map_err(|e| {
+        ToolError::PathValidation(format!(
+            "Failed to canonicalize '{}' (it may be a broken symlink): {}",
+            existing.display(),
+            e
+        ))
+    })?;
+
+    if !canonical.starts_with(&canonical_base) {
+        return Err(ToolError::PathValidation(format!(
+            "Path '{}' escapes base directory '{}' (resolved to '{}')",
+            target_path.display(),
+            canonical_base.display(),
+            canonical.display()
+        )));
+    }
+
+    let mut resolved = canonical;
+    resolved.extend(missing.into_iter().rev());
+    Ok(resolved)
 }
 
 /// Returns all read-only filesystem tools
@@ -481,5 +463,115 @@ mod tests {
             "Error should show resolved path: {}",
             err_msg
         );
+    }
+
+    #[test]
+    fn test_validate_path_rejects_parent_dir_after_missing_dir() {
+        let root = TempDir::new().unwrap();
+        let base = root.path().join("base");
+        fs::create_dir(&base).unwrap();
+        fs::write(root.path().join("victim.txt"), "original").unwrap();
+
+        for path in [
+            "missing/../../victim.txt",
+            "missing/../../new.txt",
+            "missing/../../new_dir/new.txt",
+            "missing/..",
+            "missing/../inside.txt",
+        ] {
+            assert!(
+                validate_path(&base, Path::new(path)).is_err(),
+                "{path} should be rejected"
+            );
+            assert!(
+                validate_path(&base, &base.join(path)).is_err(),
+                "absolute {path} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_path_resolves_parent_dir_after_existing_dir() {
+        let temp_dir = TempDir::new().unwrap();
+        fs::create_dir(temp_dir.path().join("subdir")).unwrap();
+
+        let path = validate_path(temp_dir.path(), Path::new("subdir/../new.txt")).unwrap();
+
+        assert_eq!(
+            path,
+            temp_dir.path().canonicalize().unwrap().join("new.txt")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_validate_path_rejects_broken_symlinks() {
+        let root = TempDir::new().unwrap();
+        let base = root.path().join("base");
+        fs::create_dir(&base).unwrap();
+        std::os::unix::fs::symlink(root.path().join("absent"), base.join("link")).unwrap();
+
+        assert!(validate_path(&base, Path::new("link")).is_err());
+        assert!(validate_path(&base, Path::new("link/new.txt")).is_err());
+    }
+
+    /// Runs the tools that create files with paths that used to leave the base directory.
+    #[tokio::test]
+    async fn test_tools_cannot_write_outside_base() {
+        use mixtape_core::Tool;
+        use serde_json::json;
+
+        async fn run<T: Tool>(tool: T, input: serde_json::Value) {
+            let input = serde_json::from_value(input).unwrap();
+            assert!(tool.execute(input).await.is_err());
+        }
+
+        let root = TempDir::new().unwrap();
+        let base = root.path().join("base");
+        fs::create_dir(&base).unwrap();
+        let victim = root.path().join("victim.txt");
+        fs::write(&victim, "original").unwrap();
+        fs::write(base.join("inside.txt"), "inside").unwrap();
+
+        let write = || WriteFileTool::with_base_path(base.clone());
+        let create = || CreateDirectoryTool::with_base_path(base.clone());
+        let mv = || MoveFileTool::with_base_path(base.clone());
+
+        run(
+            write(),
+            json!({"path": "missing/../../victim.txt", "content": "changed"}),
+        )
+        .await;
+        run(
+            write(),
+            json!({"path": "missing/../../new.txt", "content": "new"}),
+        )
+        .await;
+        run(create(), json!({"path": "missing/../../new_dir"})).await;
+        run(
+            mv(),
+            json!({"source": "inside.txt", "destination": "missing/../../moved.txt"}),
+        )
+        .await;
+        run(
+            mv(),
+            json!({"source": "missing/../../victim.txt", "destination": "stolen.txt"}),
+        )
+        .await;
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path().join("created.txt"), base.join("link")).unwrap();
+            run(write(), json!({"path": "link", "content": "new"})).await;
+        }
+
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "original");
+        assert!(base.join("inside.txt").exists());
+        let mut names: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["base", "victim.txt"]);
     }
 }

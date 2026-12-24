@@ -2,6 +2,7 @@
 
 use super::commands::Verbosity;
 use super::formatter::ToolFormatter;
+use super::text::{escape_controls, escape_controls_except_style, escape_line};
 use mixtape_core::{Agent, AgentEvent, AgentHook, Display};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -80,7 +81,7 @@ impl<F: ToolFormatter> EventPresenter<F> {
 
                 print_tool_header(name);
                 if let Some(output) = formatted {
-                    for line in output.lines() {
+                    for line in escape_controls_except_style(&output).lines() {
                         println!("│  {}", line);
                     }
                 }
@@ -103,7 +104,7 @@ impl<F: ToolFormatter> EventPresenter<F> {
                         .format_tool_output(name, output, Display::Cli)
                 {
                     if let Some(output) = format_tool_output(name, &formatted, verbosity) {
-                        for line in output.lines() {
+                        for line in escape_controls_except_style(&output).lines() {
                             println!("│  {}", line);
                         }
                     } else {
@@ -116,7 +117,9 @@ impl<F: ToolFormatter> EventPresenter<F> {
             }
             AgentEvent::ToolFailed { name, error, .. } => {
                 print_result_separator();
-                println!("│  \x1b[31m{}\x1b[0m", error);
+                for line in escape_controls(error).lines() {
+                    println!("│  \x1b[31m{}\x1b[0m", line);
+                }
                 print_tool_footer(name);
             }
             _ => {}
@@ -175,6 +178,7 @@ fn dim_text(text: &str) -> String {
 
 /// Print tool header: ┌─ 🛠️  name ───...───┐
 pub fn print_tool_header(name: &str) {
+    let name = escape_line(name);
     let prefix = format!("┌─ 🛠️  {} ", name);
     let prefix_display_len = 6 + name.len() + 1; // ┌─ + space + emoji(2) + 2 spaces + name + space
     let fill = BOX_WIDTH.saturating_sub(prefix_display_len + 1);
@@ -184,6 +188,7 @@ pub fn print_tool_header(name: &str) {
 
 /// Print tool footer: └───...─── name ─┘
 pub fn print_tool_footer(name: &str) {
+    let name = escape_line(name);
     println!("│");
     let suffix = format!(" {} ─┘", name);
     let fill = BOX_WIDTH.saturating_sub(suffix.len() + 1);

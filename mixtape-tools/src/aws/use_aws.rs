@@ -95,7 +95,9 @@ use std::time::{Duration, SystemTime};
 /// # Optional Fields
 ///
 /// - `parameters`: Operation parameters as a JSON object (default: `{}`)
-/// - `profile_name`: AWS profile from ~/.aws/credentials
+///
+/// The AWS profile is not an input, because the model must not choose the account. Set it
+/// with [`UseAwsToolBuilder::profile`].
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UseAwsInput {
     /// The AWS service name (e.g., "sts", "s3", "dynamodb", "lambda", "ec2").
@@ -118,11 +120,6 @@ pub struct UseAwsInput {
     /// Used for logging and display purposes.
     #[serde(default)]
     pub label: Option<String>,
-
-    /// Optional AWS profile name from ~/.aws/credentials.
-    /// If not specified, uses default credential chain.
-    #[serde(default)]
-    pub profile_name: Option<String>,
 }
 
 fn default_parameters() -> serde_json::Value {
@@ -258,8 +255,11 @@ impl UseAwsToolBuilder {
                 .ok_or_else(|| ToolError::from("No AWS credentials found. Ensure AWS credentials are configured via environment variables, ~/.aws/credentials, or IAM role."))?
         };
 
+        // AWS APIs don't need redirects, and following one would send the session token
+        // to another host.
         let client = Client::builder()
             .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| ToolError::from(format!("Failed to create HTTP client: {}", e)))?;
 
@@ -546,13 +546,15 @@ impl UseAwsTool {
             .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
             .header(
                 "x-amz-target",
-                HeaderValue::from_str(&target_header).unwrap(),
+                HeaderValue::from_str(&target_header)
+                    .map_err(|e| ToolError::from(format!("Invalid target header: {}", e)))?,
             );
 
         if let Some(token) = credentials.session_token() {
             builder = builder.header(
                 "x-amz-security-token",
-                HeaderValue::from_str(token).unwrap(),
+                HeaderValue::from_str(token)
+                    .map_err(|e| ToolError::from(format!("Invalid session token: {}", e)))?,
             );
         }
 
@@ -628,6 +630,31 @@ fn validate_input(input: &UseAwsInput) -> Result<(), ToolError> {
         ));
     }
 
+    // The service and region become the host that gets the signed request and the session
+    // token, so they must not be able to name a host outside AWS.
+    if !is_service_name(&input.service_name) {
+        return Err(ToolError::from(format!(
+            "Invalid service_name '{}'. Use lowercase letters, digits and hyphens, like 'sts' or 'cognito-idp'.",
+            input.service_name.escape_debug()
+        )));
+    }
+    if !is_region(&input.region) {
+        return Err(ToolError::from(format!(
+            "Invalid region '{}'. Use AWS region codes like 'us-east-1', 'eu-west-1'.",
+            input.region.escape_debug()
+        )));
+    }
+    if !input
+        .operation_name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric())
+    {
+        return Err(ToolError::from(format!(
+            "Invalid operation_name '{}'. Use PascalCase operation names like 'GetCallerIdentity', 'ListBuckets'.",
+            input.operation_name.escape_debug()
+        )));
+    }
+
     // Validate parameters is an object (not array, string, etc.)
     if !input.parameters.is_object() {
         return Err(ToolError::from(format!(
@@ -644,6 +671,35 @@ fn validate_input(input: &UseAwsInput) -> Result<(), ToolError> {
     }
 
     Ok(())
+}
+
+/// Check that a service name is a single host name label.
+fn is_service_name(name: &str) -> bool {
+    !name.starts_with('-')
+        && !name.ends_with('-')
+        && name.len() <= 63
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Check that a region looks like `us-east-1` or `us-gov-west-1`.
+///
+/// Some other names under amazonaws.com belong to AWS customers, such as
+/// `bucket.s3.amazonaws.com` and `ec2-192-0-2-1.compute-1.amazonaws.com`.
+fn is_region(region: &str) -> bool {
+    let parts: Vec<&str> = region.split('-').collect();
+    let Some((number, words)) = parts.split_last() else {
+        return false;
+    };
+    let is_all =
+        |part: &str, test: fn(&char) -> bool| !part.is_empty() && part.chars().all(|c| test(&c));
+    region.len() <= 63
+        && words.len() >= 2
+        && words
+            .iter()
+            .all(|word| is_all(word, char::is_ascii_lowercase))
+        && is_all(number, char::is_ascii_digit)
 }
 
 /// Parse AWS error response and create an actionable error message.
@@ -863,7 +919,6 @@ mod tests {
             parameters: serde_json::json!({}),
             region: "us-east-1".to_string(),
             label: None,
-            profile_name: None,
         };
         let result = validate_input(&input);
         assert!(result.is_err());
@@ -878,7 +933,6 @@ mod tests {
             parameters: serde_json::json!({}),
             region: "us-east-1".to_string(),
             label: None,
-            profile_name: None,
         };
         let result = validate_input(&input);
         assert!(result.is_err());
@@ -893,7 +947,6 @@ mod tests {
             parameters: serde_json::json!({}),
             region: String::new(),
             label: None,
-            profile_name: None,
         };
         let result = validate_input(&input);
         assert!(result.is_err());
@@ -908,7 +961,6 @@ mod tests {
             parameters: serde_json::json!([1, 2, 3]),
             region: "us-east-1".to_string(),
             label: None,
-            profile_name: None,
         };
         let result = validate_input(&input);
         assert!(result.is_err());
@@ -923,9 +975,60 @@ mod tests {
             parameters: serde_json::json!({}),
             region: "us-east-1".to_string(),
             label: None,
-            profile_name: None,
         };
         assert!(validate_input(&input).is_ok());
+    }
+
+    #[test]
+    fn test_validate_input_rejects_other_hosts() {
+        let validate = |service: &str, operation: &str, region: &str| {
+            validate_input(&UseAwsInput {
+                service_name: service.to_string(),
+                operation_name: operation.to_string(),
+                parameters: serde_json::json!({}),
+                region: region.to_string(),
+                label: None,
+            })
+        };
+
+        for service in [
+            "evil.example/",
+            "evil.example#",
+            "evil.example?",
+            "user@evil",
+            "evil:443",
+            "sts\n",
+            "-sts",
+            "STS",
+        ] {
+            assert!(validate(service, "ListBuckets", "us-east-1").is_err());
+        }
+        for region in [
+            "evil.example/",
+            "x@evil.example/",
+            "us-east-1.evil.example",
+            "s3",
+            "s3-us-west-2",
+            "compute-1",
+            "us--1",
+            "us-east-",
+            "us-east-1\n",
+        ] {
+            assert!(validate("sts", "GetCallerIdentity", region).is_err());
+        }
+        assert!(validate("sts", "Get\nCallerIdentity", "us-east-1").is_err());
+
+        for region in [
+            "us-east-1",
+            "ap-southeast-2",
+            "us-gov-west-1",
+            "eusc-de-east-1",
+        ] {
+            assert!(validate("cognito-idp", "ListUsers", region).is_ok());
+        }
+        for service in default_service_targets().keys() {
+            assert!(validate(service, "List", "us-east-1").is_ok(), "{service}");
+        }
     }
 
     // ==================== Mutative operation detection ====================

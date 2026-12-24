@@ -21,10 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** dates in the public API are `jiff::Timestamp` instead of `chrono::DateTime<Utc>`, because `chrono` is no longer maintained. This affects `Session`, `SessionMessage`, `SessionSummary`, `SessionInfo`, `Grant` and `AgentEvent::SessionResumed`. Saved sessions and permission grants still load.
+- **Breaking:** `FileGrantStore` saves only grants with `Scope::Persistent` and ignores session grants already in its file. Version 0.6.0 labelled every approval from a prompt as a session grant, so users are asked again for those tools. Use the new `ToolCallAuthorizer::save_grant` to store a persistent grant; `grant_tool`, `grant_params` and `grant_params_hash` create session grants. A scope passed to `Agent::grant_tool_permission` or `Agent::grant_params_permission` is now kept.
 - The fetch tool extracts articles with `dom_smoothie` instead of the unmaintained `readability-rust`. Page titles now come from the page's title metadata, where some came from a heading before, and the extracted text can differ slightly.
+- **Breaking:** `FetchTool::new` reaches only public internet addresses and ignores proxy settings. Use the new `FetchTool::unrestricted` to fetch from local servers or through a proxy.
+- **Breaking:** `UseAwsInput` no longer has `profile_name`, which was ignored. Set the profile with `UseAwsToolBuilder::profile`. The AWS tool doesn't follow redirects.
 - MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
 - MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
 - **Breaking:** `ThinkingConfig` has a new `Adaptive` variant in both crates, the SDK's `StopReason` has three new variants, and `MessageCreateParams` has a new `output_config` field. Exhaustive matches and struct literals need updating.
+- **Breaking:** the CLI's `PermissionRequest` has a new `params` field with the full parameters. Custom prompters should show it, because `formatted_display` can leave parameters out.
+- The CLI escapes terminal control sequences in tool calls, tool results and model responses, except for colors and styles. The approval prompt denies the call when its input is closed.
 - Claude Opus 4.6 and Sonnet 4.6 report their 1M-token context window instead of 200K.
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
 - **Breaking:** `MixtapeRouter::new` takes a function that creates an agent, and calls it once for each `thread_id`. `MixtapeRouter::from_arc` is removed. The server keeps up to 1,000 threads; change that with `max_threads`. A second message to a thread that is still running gets status 409.
@@ -44,15 +49,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
+- Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.
+- The fetch tool's `start_index` and `max_length` count characters, as documented. They counted bytes, and a cut in the middle of a character was a panic. It also reads `robots.txt` from the port in the URL.
 - Claude Opus 4.1 defaults to the US inference profile, the only one Bedrock offers for it.
 - `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
 
 ### Security
 
+- The CLI approval prompt names the tool and shows every parameter in full, with control characters escaped. Before, it relied on output printed above it, which could belong to another call, shorten parameters or be overwritten by them.
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
+- An approval response can store a grant only for the tool call that is waiting. A grant for another tool or other parameters now denies the call and is not saved.
+- `FileGrantStore` no longer writes session approvals to its file, where they stayed valid after a restart.
+- The fetch tool refuses loopback, private, link-local and other non-public addresses, including after name resolution and redirects. Before, a prompt could make it read local services or cloud metadata.
+- The AWS tool checks the service and region it gets from the model. A crafted value could send a signed request, with its session token, to a host outside AWS.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
+- Table permissions on the SQLite tools could be bypassed. A restricted table is now found wherever a statement uses it, including subqueries in the `SELECT` list and `ORDER BY`, and however its name is written (`Secrets`, `"secrets"`, `main.secrets`). Bulk insert no longer runs SQL placed in a table or column name.
+- **Breaking:** The configured SQLite schema tool checks table permissions, which it ignored before. Creating, altering or dropping a table, view, index or trigger needs write permission, and copying or renaming a table also needs read permission. While any table is restricted, `CREATE VIRTUAL TABLE`, `DROP INDEX` and `DROP TRIGGER` are refused.
 - `sqlite_read_query` rejects every statement that would modify the database. It used to run `WITH ... DELETE`, `UPDATE` and `INSERT`, and pragmas that change the database or the connection, such as `PRAGMA user_version = 3` and `PRAGMA foreign_keys = OFF`. Only pragmas that report information are allowed now.
+- The file tools no longer create, overwrite or move files outside their base directory. `validate_path` accepted `..` after a directory that did not exist, and symlinks whose target did not exist; it now rejects both. 0.6.0 and earlier are affected.
 - `mixtape-server` gives each thread its own agent. Before, all clients shared one conversation, saw each other's events and tool output, and could approve each other's tool calls. An approval for one tool could also be stored for another. The endpoints still have no authentication, which the docs now say, and the example listens only on localhost.
 
 ## [0.6.0] - 2026-11-04

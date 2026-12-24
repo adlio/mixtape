@@ -1,9 +1,10 @@
 use mixtape_core::ToolError;
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::time::{Duration, Instant};
+use sysinfo::{Pid, ProcessesToUpdate, System};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
 
@@ -37,6 +38,117 @@ lazy_static::lazy_static! {
     )).expect("Invalid prompt regex");
 }
 
+/// How much output is kept for a process. When there is more, the oldest lines are dropped.
+const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+
+/// Longer lines are split.
+const MAX_LINE_BYTES: usize = 16 * 1024;
+
+/// How long to wait for a process to read its input.
+const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The latest output of a process, up to [`MAX_OUTPUT_BYTES`]
+#[derive(Default)]
+pub struct OutputBuffer {
+    lines: VecDeque<String>,
+    bytes: usize,
+    dropped_lines: usize,
+}
+
+impl OutputBuffer {
+    fn push(&mut self, line: String) {
+        // Count the newline too, so that empty lines are not free
+        self.bytes += line.len() + 1;
+        self.lines.push_back(line);
+        while self.bytes > MAX_OUTPUT_BYTES {
+            let Some(line) = self.lines.pop_front() else {
+                break;
+            };
+            self.bytes -= line.len() + 1;
+            self.dropped_lines += 1;
+        }
+    }
+
+    fn to_vec(&self) -> Vec<String> {
+        let notice = (self.dropped_lines > 0).then(|| {
+            format!(
+                "[{} earlier lines dropped, only the last {} KiB are kept]",
+                self.dropped_lines,
+                MAX_OUTPUT_BYTES / 1024
+            )
+        });
+        notice
+            .into_iter()
+            .chain(self.lines.iter().cloned())
+            .collect()
+    }
+}
+
+/// Copy output to the buffer until the process closes its end.
+async fn capture_output(
+    output: impl AsyncRead + Unpin,
+    prefix: &str,
+    buffer: Arc<Mutex<OutputBuffer>>,
+) {
+    let mut reader = BufReader::new(output);
+    let mut line = Vec::new();
+    loop {
+        let room = MAX_LINE_BYTES.saturating_sub(line.len()) as u64;
+        match (&mut reader).take(room).read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+
+        let mut rest = Vec::new();
+        if line.ends_with(b"\n") {
+            line.pop();
+            if line.ends_with(b"\r") {
+                line.pop();
+            }
+        } else if let Err(e) = std::str::from_utf8(&line) {
+            // Don't split a long line in the middle of a character
+            if e.error_len().is_none() {
+                rest = line.split_off(e.valid_up_to());
+            }
+        }
+        let text = String::from_utf8_lossy(&line);
+        buffer.lock().await.push(format!("{prefix}{text}"));
+        line = rest;
+    }
+    if !line.is_empty() {
+        let text = String::from_utf8_lossy(&line);
+        buffer.lock().await.push(format!("{prefix}{text}"));
+    }
+}
+
+/// Kill a process and everything it started that is still its descendant.
+///
+/// Commands run in a shell, so killing only the direct child would leave the command running.
+async fn kill_tree(process: &mut Child) -> std::io::Result<()> {
+    if let Some(root) = process.id() {
+        let mut system = System::new();
+        system.refresh_processes(ProcessesToUpdate::All);
+        let mut tree = vec![Pid::from_u32(root)];
+        let mut next = 0;
+        while let Some(&parent) = tree.get(next) {
+            tree.extend(
+                system
+                    .processes()
+                    .iter()
+                    // On Linux, threads are listed as well
+                    .filter(|(_, p)| p.parent() == Some(parent) && p.thread_kind().is_none())
+                    .map(|(pid, _)| *pid),
+            );
+            next += 1;
+        }
+        // Parents first, so that they can't start replacements
+        for process in tree.iter().filter_map(|pid| system.process(*pid)) {
+            process.kill();
+        }
+    }
+    process.kill().await
+}
+
 /// State of a process session
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProcessState {
@@ -46,7 +158,7 @@ pub enum ProcessState {
     WaitingForInput,
     /// Process has exited
     Completed { exit_code: Option<i32> },
-    /// Process exceeded its timeout
+    /// Process exceeded its timeout and was killed
     TimedOut,
 }
 
@@ -56,7 +168,7 @@ pub struct Session {
     pub command: String,
     pub process: Child,
     pub stdin: Option<ChildStdin>,
-    pub output_buffer: Arc<Mutex<Vec<String>>>,
+    pub output_buffer: Arc<Mutex<OutputBuffer>>,
     pub state: ProcessState,
     pub created_at: Instant,
     pub timeout_ms: Option<u64>,
@@ -75,7 +187,7 @@ impl Session {
             command,
             process,
             stdin,
-            output_buffer: Arc::new(Mutex::new(Vec::new())),
+            output_buffer: Arc::default(),
             state: ProcessState::Running,
             created_at: Instant::now(),
             timeout_ms,
@@ -97,7 +209,7 @@ impl Session {
     /// Check if the last line of output looks like a prompt waiting for input
     pub async fn is_waiting_for_input(&self) -> bool {
         let buffer = self.output_buffer.lock().await;
-        if let Some(last_line) = buffer.last() {
+        if let Some(last_line) = buffer.lines.back() {
             // Strip ANSI escape codes for cleaner matching
             let clean_line = strip_ansi_codes(last_line);
             PROMPT_PATTERNS.is_match(&clean_line)
@@ -106,7 +218,12 @@ impl Session {
         }
     }
 
+    /// Update the state. Kills the process if it is past its timeout.
     pub async fn check_status(&mut self) -> ProcessState {
+        if self.state == ProcessState::TimedOut {
+            return self.state.clone();
+        }
+
         // Check if process has exited
         if let Ok(Some(status)) = self.process.try_wait() {
             self.state = ProcessState::Completed {
@@ -117,6 +234,9 @@ impl Session {
 
         // Check for timeout
         if self.is_timed_out() {
+            if let Err(e) = kill_tree(&mut self.process).await {
+                eprintln!("Warning: Failed to kill process {}: {}", self.pid, e);
+            }
             self.state = ProcessState::TimedOut;
             return self.state.clone();
         }
@@ -198,30 +318,26 @@ impl SessionManager {
         let session = Session::new(pid, command, child, stdin, timeout_ms);
         let output_buffer = session.output_buffer.clone();
 
-        // Spawn task to capture output
         if let Some(stdout) = stdout {
-            let buffer = output_buffer.clone();
-            tokio::spawn(async move {
-                let reader = BufReader::new(stdout);
-                let mut lines = reader.lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    buffer.lock().await.push(line);
-                }
-            });
+            tokio::spawn(capture_output(stdout, "", output_buffer.clone()));
         }
-
         if let Some(stderr) = stderr {
-            let buffer = output_buffer.clone();
-            tokio::spawn(async move {
-                let reader = BufReader::new(stderr);
-                let mut lines = reader.lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    buffer.lock().await.push(format!("[stderr] {}", line));
-                }
-            });
+            tokio::spawn(capture_output(stderr, "[stderr] ", output_buffer));
         }
 
         self.sessions.lock().await.insert(pid, session);
+
+        if let Some(timeout_ms) = timeout_ms {
+            let sessions = Arc::clone(&self.sessions);
+            tokio::spawn(async move {
+                // The session counts as timed out only after the full timeout
+                tokio::time::sleep(Duration::from_millis(timeout_ms.saturating_add(1))).await;
+                if let Some(session) = sessions.lock().await.get_mut(&pid) {
+                    session.check_status().await;
+                }
+            });
+        }
+
         Ok(pid)
     }
 
@@ -236,10 +352,10 @@ impl SessionManager {
             .ok_or_else(|| format!("Session {} not found", pid))?;
 
         let mut buffer = session.output_buffer.lock().await;
-        let output = buffer.clone();
+        let output = buffer.to_vec();
 
         if clear {
-            buffer.clear();
+            *buffer = OutputBuffer::default();
         }
 
         Ok(output)
@@ -252,18 +368,16 @@ impl SessionManager {
             .ok_or_else(|| format!("Session {} not found", pid))?;
 
         if let Some(stdin) = &mut session.stdin {
-            stdin
-                .write_all(input.as_bytes())
+            // The process may never read its input, and other calls wait for this one
+            let write = async {
+                stdin.write_all(input.as_bytes()).await?;
+                stdin.write_all(b"\n").await?;
+                stdin.flush().await
+            };
+            tokio::time::timeout(INPUT_TIMEOUT, write)
                 .await
+                .map_err(|_| ToolError::from("The process is not reading its input"))?
                 .map_err(|e| ToolError::from(format!("Failed to write to stdin: {}", e)))?;
-            stdin
-                .write_all(b"\n")
-                .await
-                .map_err(|e| ToolError::from(format!("Failed to write newline: {}", e)))?;
-            stdin
-                .flush()
-                .await
-                .map_err(|e| ToolError::from(format!("Failed to flush stdin: {}", e)))?;
             Ok(())
         } else {
             Err("Process has no stdin".into())
@@ -286,9 +400,7 @@ impl SessionManager {
             .ok_or_else(|| format!("Session {} not found", pid))?;
 
         if force {
-            session
-                .process
-                .kill()
+            kill_tree(&mut session.process)
                 .await
                 .map_err(|e| ToolError::from(format!("Failed to kill process: {}", e)))?;
         } else {
@@ -994,5 +1106,156 @@ mod tests {
         assert!(output
             .iter()
             .any(|line| line.contains("[stderr]") && line.contains("stderr")));
+    }
+
+    // ==================== Limits ====================
+
+    /// Wait until the process has ended, and return its state.
+    #[cfg(unix)]
+    async fn wait_for_end(manager: &SessionManager, pid: u32) -> ProcessState {
+        for _ in 0..500 {
+            let state = manager.check_status(pid).await.unwrap();
+            if matches!(
+                state,
+                ProcessState::Completed { .. } | ProcessState::TimedOut
+            ) {
+                // Let the reader tasks finish
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("process {pid} did not end");
+    }
+
+    /// A command that writes to a file after a second, from a grandchild of the session's shell.
+    #[cfg(unix)]
+    fn write_later(path: &std::path::Path) -> String {
+        format!("sh -c 'sleep 1; echo late > {}'; true", path.display())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_timeout_kills_command_without_status_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.txt");
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session(write_later(&path), None, Some(200))
+            .await
+            .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        assert!(!path.exists());
+        let state = manager.check_status(pid).await.unwrap();
+        assert_eq!(state, ProcessState::TimedOut);
+        // The state stays the same after the process is gone
+        let state = manager.check_status(pid).await.unwrap();
+        assert_eq!(state, ProcessState::TimedOut);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_force_terminate_kills_command_in_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.txt");
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session(write_later(&path), None, None)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        manager.terminate(pid, true).await.unwrap();
+
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_process_that_ends_in_time_is_completed() {
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session("echo done".to_string(), None, Some(300))
+            .await
+            .unwrap();
+        wait_for_end(&manager, pid).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let state = manager.check_status(pid).await.unwrap();
+        assert_eq!(state, ProcessState::Completed { exit_code: Some(0) });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_output_keeps_latest_lines() {
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session("seq 1 200000".to_string(), None, None)
+            .await
+            .unwrap();
+        wait_for_end(&manager, pid).await;
+
+        let output = manager.read_output(pid, true).await.unwrap();
+        let bytes: usize = output[1..].iter().map(|line| line.len() + 1).sum();
+        assert!(bytes <= MAX_OUTPUT_BYTES);
+        let dropped = 200_000 - (output.len() - 1);
+        assert_eq!(
+            output[0],
+            format!("[{dropped} earlier lines dropped, only the last 256 KiB are kept]")
+        );
+        assert_eq!(output[1], (dropped + 1).to_string());
+        assert_eq!(output.last().unwrap(), "200000");
+
+        assert!(manager.read_output(pid, false).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_long_lines_are_split_between_characters() {
+        let text = "é".repeat(MAX_LINE_BYTES);
+        let buffer = Arc::default();
+        // The prefix byte puts the limit in the middle of a character
+        capture_output(
+            format!("x{text}\r\nend").as_bytes(),
+            "",
+            Arc::clone(&buffer),
+        )
+        .await;
+
+        let lines = buffer.lock().await.to_vec();
+        assert_eq!(lines.len(), 4);
+        assert!(lines.iter().all(|line| line.len() <= MAX_LINE_BYTES));
+        assert_eq!(lines[..3].concat(), format!("x{text}"));
+        assert_eq!(lines[3], "end");
+    }
+
+    #[tokio::test]
+    async fn test_output_that_is_not_utf8_is_kept() {
+        let buffer = Arc::default();
+        capture_output(&b"a\xffb\nnext\n\nlast\xc3"[..], "> ", Arc::clone(&buffer)).await;
+
+        assert_eq!(
+            buffer.lock().await.to_vec(),
+            ["> a\u{fffd}b", "> next", "> ", "> last", "> \u{fffd}"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn test_input_that_is_not_read_is_an_error() {
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session("sleep 30".to_string(), None, None)
+            .await
+            .unwrap();
+
+        // More than fits in a pipe
+        let input = "x".repeat(1024 * 1024);
+        let error = manager.send_input(pid, &input).await.unwrap_err();
+        assert_eq!(error.to_string(), "The process is not reading its input");
+
+        manager.terminate(pid, true).await.unwrap();
     }
 }

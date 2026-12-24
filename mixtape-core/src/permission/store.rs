@@ -3,7 +3,11 @@
 use super::grant::{Grant, Scope};
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+#[cfg(unix)]
+use std::fs::Permissions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 /// Errors that can occur in grant store operations.
@@ -131,11 +135,30 @@ impl GrantStore for MemoryGrantStore {
     }
 }
 
+/// Write a file that only its owner can access.
+fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // The file can exist with other permissions. Not every file system can change them.
+        let _ = file.set_permissions(Permissions::from_mode(0o600));
+    }
+    file.write_all(contents.as_bytes())
+}
+
 /// File-based grant store.
 ///
 /// Grants with [`Scope::Persistent`] are written to a JSON file, which is created
 /// when the first one is stored. Grants with [`Scope::Session`], the default, are
-/// kept in memory only.
+/// kept in memory only. On Unix, only the file's owner can read and change it.
 ///
 /// Session grants found in the file are ignored. Version 0.6.0 and earlier wrote
 /// every grant to the file and labelled approvals from a prompt as session grants.
@@ -205,7 +228,7 @@ impl FileGrantStore {
                 }
             }
             let json = serde_json::to_string_pretty(&persistent)?;
-            std::fs::write(&self.path, json)?;
+            write_private(&self.path, &json)?;
         }
         Ok(())
     }
@@ -475,5 +498,28 @@ mod tests {
             grants,
             [Grant::exact("shell", "abc").with_scope(Scope::Persistent)]
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_file_store_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("new.json");
+        let existing = dir.path().join("existing.json");
+        std::fs::write(&existing, "{}").unwrap();
+        std::fs::set_permissions(&existing, Permissions::from_mode(0o666)).unwrap();
+
+        for path in [new, existing] {
+            let store = FileGrantStore::new(&path);
+            let grant = Grant::tool("echo").with_scope(Scope::Persistent);
+            store.save(grant).await.unwrap();
+
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            let reopened = FileGrantStore::new(&path);
+            assert_eq!(reopened.load("echo").await.unwrap().len(), 1);
+        }
     }
 }

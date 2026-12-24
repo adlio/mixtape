@@ -369,6 +369,8 @@ impl AnthropicBuilder {
 
         let client = reqwest::Client::builder()
             .timeout(timeout)
+            // The API doesn't redirect, and a redirect would send the API key to another host
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| {
                 AnthropicError::Configuration(format!("Failed to create HTTP client: {}", e))
@@ -2019,5 +2021,34 @@ mod wiremock_tests {
 
         assert!(matches!(result, Err(AnthropicError::InvalidResponse(_))));
         // Mock expectation of 1 call verifies no retries occurred
+    }
+
+    #[tokio::test]
+    async fn test_redirect_is_not_followed() {
+        let other_host = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&other_host)
+            .await;
+        let mock_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(307).insert_header("location", other_host.uri().as_str()),
+            )
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let client = Anthropic::builder()
+            .api_key("test-key")
+            .api_base(mock_server.uri())
+            .build()
+            .unwrap();
+        let params = MessageCreateParams::builder("claude-sonnet-5-6", 1024)
+            .user("Hi")
+            .build();
+
+        assert!(client.messages().create(params).await.is_err());
     }
 }

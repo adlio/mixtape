@@ -437,16 +437,18 @@ const MAX_PARAMS: usize = 10;
 const MAX_VALUE_LEN: usize = 80;
 const MAX_OUTPUT_LINES: usize = 12;
 
+/// Quote a string for display, shortened to `MAX_VALUE_LEN` characters
+fn format_string_preview(s: &str) -> String {
+    match s.char_indices().nth(MAX_VALUE_LEN) {
+        Some((end, _)) => format!("\"{}…\"", &s[..end]),
+        None => format!("\"{}\"", s),
+    }
+}
+
 /// Format a JSON value for display, with truncation
 fn format_value_preview(value: &Value) -> String {
     match value {
-        Value::String(s) => {
-            if s.len() > MAX_VALUE_LEN {
-                format!("\"{}…\"", &s[..MAX_VALUE_LEN])
-            } else {
-                format!("\"{}\"", s)
-            }
-        }
+        Value::String(s) => format_string_preview(s),
         Value::Array(arr) => format!("[{} items]", arr.len()),
         Value::Object(obj) => format!("{{{} keys}}", obj.len()),
         Value::Null => "null".to_string(),
@@ -542,13 +544,7 @@ fn format_json_truncated_inner(value: &Value, depth: usize) -> String {
     let child_indent = "  ".repeat(depth + 1);
 
     match value {
-        Value::String(s) => {
-            if s.len() > MAX_VALUE_LEN {
-                format!("\"{}…\"", &s[..MAX_VALUE_LEN])
-            } else {
-                format!("\"{}\"", s)
-            }
-        }
+        Value::String(s) => format_string_preview(s),
         Value::Array(arr) => {
             if arr.is_empty() {
                 "[]".to_string()
@@ -676,6 +672,16 @@ mod tests {
         // Should be truncated to MAX_VALUE_LEN (80) + quotes + ellipsis
         assert!(preview.len() < 100);
         assert!(preview.ends_with("…\""));
+    }
+
+    #[test]
+    fn test_string_previews_shorten_on_character_boundaries() {
+        // Byte 80 is in the middle of a character
+        let value = Value::String(format!("a{}", "é".repeat(100)));
+        let expected = format!("\"a{}…\"", "é".repeat(79));
+
+        assert_eq!(format_value_preview(&value), expected);
+        assert_eq!(format_json_truncated(&value), expected);
     }
 
     #[test]

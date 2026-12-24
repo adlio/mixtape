@@ -177,16 +177,21 @@ When asked to demonstrate the tools, use them in sequence.",
     let presenter = EventPresenter::new(Arc::clone(&agent), verbosity, Arc::clone(&event_queue));
 
     // Channel for permission requests
-    let (perm_tx, mut perm_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String, String)>();
+    let (perm_tx, mut perm_rx) = tokio::sync::mpsc::unbounded_channel();
     agent.add_hook(move |event: &AgentEvent| {
         if let AgentEvent::PermissionRequired {
             proposal_id,
             tool_name,
             params_hash,
-            ..
+            params,
         } = event
         {
-            let _ = perm_tx.send((proposal_id.clone(), tool_name.clone(), params_hash.clone()));
+            let _ = perm_tx.send((
+                proposal_id.clone(),
+                tool_name.clone(),
+                params_hash.clone(),
+                params.clone(),
+            ));
         }
     });
 
@@ -211,13 +216,14 @@ Execute each tool one at a time and report the results.",
 
     loop {
         tokio::select! {
-            Some((proposal_id, tool_name, params_hash)) = perm_rx.recv() => {
+            Some((proposal_id, tool_name, params_hash, params)) = perm_rx.recv() => {
                 presenter.flush();
 
                 let request = PermissionRequest {
                     tool_name: tool_name.clone(),
                     tool_use_id: proposal_id.clone(),
                     params_hash,
+                    params,
                     formatted_display: None,
                 };
 

@@ -103,19 +103,20 @@ let request = PermissionRequest {
     tool_name: "write_file".to_string(),
     tool_use_id: "toolu_123".to_string(),
     params_hash: "abc123".to_string(),
+    params: serde_json::json!({"path": "notes.txt", "content": "hello"}),
     formatted_display: None,
 };
 
 let choice = prompt_for_approval(&request);
 ```
 
-The default prompter offers four options:
+The default prompter shows the tool name and every parameter in full, with control characters escaped, and offers four options:
 - `y` - approve once (don't remember)
 - `e` - trust this exact call (session)
 - `t` - trust entire tool (session)
 - `n` - deny
 
-Implement `ApprovalPrompter` for custom approval UX (e.g., GUI dialogs, web interfaces).
+Implement `ApprovalPrompter` for custom approval UX (e.g., GUI dialogs, web interfaces). Show `params`, not only `formatted_display`, which can shorten or leave out parameters.
 
 ## Custom Event Presentation
 

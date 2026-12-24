@@ -39,7 +39,7 @@ pub use run::RunMigrationsTool;
 pub use types::{Migration, MigrationStatusFilter};
 
 use crate::sqlite::error::SqliteToolError;
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
@@ -66,7 +66,7 @@ pub fn ensure_migrations_table(conn: &Connection) -> Result<(), SqliteToolError>
 ///
 /// Format: YYYYMMDD_HHMMSS_microseconds (e.g., "20240115_143052_123456")
 pub fn generate_version() -> String {
-    Utc::now().format("%Y%m%d_%H%M%S_%6f").to_string()
+    Timestamp::now().strftime("%Y%m%d_%H%M%S_%6f").to_string()
 }
 
 /// Computes SHA256 checksum of SQL content

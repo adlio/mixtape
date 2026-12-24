@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use mixtape_core::session::{
     MessageRole, Session, SessionError, SessionMessage, SessionStore, SessionSummary, ToolCall,
     ToolResult,
@@ -88,14 +88,14 @@ impl SessionStore for SqliteStore {
                 .ok_or_else(|| SessionError::NotFound(id.clone()))
         } else {
             // Create new session
-            let now = Utc::now();
+            let now = Timestamp::now();
             let id = uuid::Uuid::new_v4().to_string();
 
             {
                 let conn = self.conn.lock().unwrap();
                 conn.execute(
                     "INSERT INTO sessions (id, directory, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                    params![id, current_dir, now.timestamp(), now.timestamp()],
+                    params![id, current_dir, now.as_second(), now.as_second()],
                 )
                 .map_err(|e| SessionError::Storage(e.to_string()))?;
             }
@@ -175,7 +175,8 @@ impl SessionStore for SqliteStore {
                         content,
                         tool_calls,
                         tool_results,
-                        timestamp: DateTime::from_timestamp(timestamp, 0).unwrap_or(Utc::now()),
+                        timestamp: Timestamp::from_second(timestamp)
+                            .unwrap_or_else(|_| Timestamp::now()),
                     }
                 },
             )
@@ -183,8 +184,8 @@ impl SessionStore for SqliteStore {
 
         Ok(Some(Session {
             id,
-            created_at: DateTime::from_timestamp(created_at, 0).unwrap_or(Utc::now()),
-            updated_at: DateTime::from_timestamp(updated_at, 0).unwrap_or(Utc::now()),
+            created_at: Timestamp::from_second(created_at).unwrap_or_else(|_| Timestamp::now()),
+            updated_at: Timestamp::from_second(updated_at).unwrap_or_else(|_| Timestamp::now()),
             directory,
             messages,
         }))
@@ -200,11 +201,11 @@ impl SessionStore for SqliteStore {
             .map_err(|e| SessionError::Storage(format!("Failed to begin transaction: {}", e)))?;
 
         // Update session timestamp
-        let now = Utc::now();
+        let now = Timestamp::now();
         let rows = tx
             .execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                params![now.timestamp(), session.id],
+                params![now.as_second(), session.id],
             )
             .map_err(|e| SessionError::Storage(format!("Failed to update session: {}", e)))?;
 
@@ -237,7 +238,7 @@ impl SessionStore for SqliteStore {
                     msg.content,
                     tool_calls_json,
                     tool_results_json,
-                    msg.timestamp.timestamp(),
+                    msg.timestamp.as_second(),
                 ],
             )
             .map_err(|e| SessionError::Storage(format!("Failed to insert message {}: {}", idx, e)))?;
@@ -282,8 +283,10 @@ impl SessionStore for SqliteStore {
                     id,
                     directory,
                     message_count,
-                    created_at: DateTime::from_timestamp(created_at, 0).unwrap_or(Utc::now()),
-                    updated_at: DateTime::from_timestamp(updated_at, 0).unwrap_or(Utc::now()),
+                    created_at: Timestamp::from_second(created_at)
+                        .unwrap_or_else(|_| Timestamp::now()),
+                    updated_at: Timestamp::from_second(updated_at)
+                        .unwrap_or_else(|_| Timestamp::now()),
                 },
             )
             .collect();
@@ -341,7 +344,7 @@ mod tests {
             content: "Hello".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         // Save it
@@ -405,8 +408,8 @@ mod tests {
         // Create a fake session that doesn't exist in the DB
         let fake_session = Session {
             id: uuid::Uuid::new_v4().to_string(),
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: Timestamp::now(),
+            updated_at: Timestamp::now(),
             directory: "/fake/dir".to_string(),
             messages: vec![],
         };
@@ -436,7 +439,7 @@ mod tests {
                 content: format!("Message number {}", i),
                 tool_calls: vec![],
                 tool_results: vec![],
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
             });
         }
 
@@ -472,7 +475,7 @@ mod tests {
                 success: true,
                 content: "8".to_string(),
             }],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         // Save and reload
@@ -499,7 +502,7 @@ mod tests {
             content: "First message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
         store.save_session(&session).await.unwrap();
 
@@ -509,7 +512,7 @@ mod tests {
             content: "Second message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
         store.save_session(&session).await.unwrap();
 
@@ -590,21 +593,21 @@ mod tests {
             content: "User message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
         session.messages.push(SessionMessage {
             role: MessageRole::Assistant,
             content: "Assistant message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
         session.messages.push(SessionMessage {
             role: MessageRole::System,
             content: "System message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         store.save_session(&session).await.unwrap();
@@ -630,7 +633,7 @@ mod tests {
                 content: format!("Message {}", i),
                 tool_calls: vec![],
                 tool_results: vec![],
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
             });
         }
         store.save_session(&session).await.unwrap();
@@ -687,7 +690,7 @@ mod tests {
                     content: "Permission denied".to_string(),
                 },
             ],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         store.save_session(&session).await.unwrap();
@@ -707,7 +710,7 @@ mod tests {
         let mut session = store.get_or_create_session().await.unwrap();
 
         // Use a specific timestamp
-        let specific_time = DateTime::from_timestamp(1700000000, 0).unwrap();
+        let specific_time = Timestamp::from_second(1700000000).unwrap();
         session.messages.push(SessionMessage {
             role: MessageRole::User,
             content: "Timed message".to_string(),
@@ -721,8 +724,8 @@ mod tests {
 
         // Timestamp should be preserved (at second precision)
         assert_eq!(
-            loaded.messages[0].timestamp.timestamp(),
-            specific_time.timestamp()
+            loaded.messages[0].timestamp.as_second(),
+            specific_time.as_second()
         );
     }
 
@@ -740,7 +743,7 @@ mod tests {
             content: "Regular message".to_string(),
             tool_calls: vec![],
             tool_results: vec![],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         store.save_session(&session).await.unwrap();
@@ -796,7 +799,7 @@ mod tests {
                 success: true,
                 content: "Ελληνικά".to_string(),
             }],
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         });
 
         store.save_session(&session).await.unwrap();

@@ -1,8 +1,10 @@
+use super::public_address::{check_url, redirect_policy, PublicResolver};
 use crate::prelude::*;
 use dom_smoothie::Readability;
 use html2md::parse_html;
 use reqwest::Client;
 use robotstxt::DefaultMatcher;
+use std::sync::Arc;
 use std::time::Duration;
 use url::Url;
 
@@ -50,18 +52,51 @@ fn default_timeout() -> u64 {
 }
 
 /// Tool for fetching and processing web content
+///
+/// The model chooses the URL, and a page can redirect to another one. By default the tool
+/// reaches only public internet addresses, so that a request can't read services on this
+/// machine, in the local network or in a cloud provider's metadata service. Use
+/// [`FetchTool::unrestricted`] to lift that limit.
 pub struct FetchTool {
     client: Client,
+    public_only: bool,
 }
 
 impl FetchTool {
+    /// Create a tool that reaches only public internet addresses.
+    ///
+    /// The tool connects directly and ignores proxy settings such as `HTTPS_PROXY`,
+    /// because it can't check the address that a proxy connects to.
     pub fn new() -> Self {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(60))
+            .no_proxy()
+            .dns_resolver(Arc::new(PublicResolver))
+            .redirect(redirect_policy())
+            .build()
+            .expect("Failed to create HTTP client");
+
+        Self {
+            client,
+            public_only: true,
+        }
+    }
+
+    /// Create a tool that reaches every address this machine can reach, and that uses the
+    /// system's proxy settings.
+    ///
+    /// Use this to fetch from a local server, or where all traffic goes through a proxy. A
+    /// model that reads untrusted text can then be led to read internal services.
+    pub fn unrestricted() -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(60))
             .build()
             .expect("Failed to create HTTP client");
 
-        Self { client }
+        Self {
+            client,
+            public_only: false,
+        }
     }
 
     /// Check robots.txt compliance
@@ -70,14 +105,17 @@ impl FetchTool {
         url: &Url,
         user_agent: &str,
     ) -> std::result::Result<bool, ToolError> {
-        let host = url
-            .host_str()
-            .ok_or_else(|| ToolError::from("Invalid host"))?;
-        let robots_url = format!("{}://{}/robots.txt", url.scheme(), host);
+        if !url.has_host() {
+            return Err("Invalid host".into());
+        }
+        let mut robots_url = url.clone();
+        robots_url.set_path("/robots.txt");
+        robots_url.set_query(None);
+        robots_url.set_fragment(None);
 
         // Fetch robots.txt with a short timeout
         let robots_response =
-            match tokio::time::timeout(Duration::from_secs(5), self.client.get(&robots_url).send())
+            match tokio::time::timeout(Duration::from_secs(5), self.client.get(robots_url).send())
                 .await
             {
                 Ok(Ok(response)) => response,
@@ -117,14 +155,14 @@ impl FetchTool {
         parse_html(html)
     }
 
-    /// Paginate content
+    /// Paginate content by characters
     fn paginate_content(
         &self,
         content: String,
         start_index: Option<usize>,
         max_length: Option<usize>,
     ) -> (String, bool, usize) {
-        let total_length = content.len();
+        let total_length = content.chars().count();
         let start = start_index.unwrap_or(0);
 
         if start >= total_length {
@@ -132,12 +170,12 @@ impl FetchTool {
         }
 
         if let Some(max_len) = max_length {
-            let end = (start + max_len).min(total_length);
-            let truncated_content = content[start..end].to_string();
+            let end = start.saturating_add(max_len).min(total_length);
+            let truncated_content = content.chars().skip(start).take(max_len).collect();
             let is_truncated = end < total_length;
             (truncated_content, is_truncated, total_length)
         } else {
-            let truncated_content = content[start..].to_string();
+            let truncated_content = content.chars().skip(start).collect();
             (truncated_content, false, total_length)
         }
     }
@@ -254,6 +292,10 @@ impl Tool for FetchTool {
         let url =
             Url::parse(&input.url).map_err(|e| ToolError::from(format!("Invalid URL: {}", e)))?;
 
+        if self.public_only {
+            check_url(&url).map_err(|e| ToolError::from(e.to_string()))?;
+        }
+
         // Check robots.txt compliance unless force is set
         if !input.force {
             let allowed = self
@@ -280,7 +322,7 @@ impl Tool for FetchTool {
         )
         .await
         .map_err(|_| format!("Request timed out after {} seconds", input.timeout_seconds))?
-        .map_err(|e| ToolError::from(format!("Failed to fetch URL: {}", e)))?;
+        .map_err(|e| ToolError::from(format!("Failed to fetch URL: {}", with_causes(&e))))?;
 
         // Check response status
         if !response.status().is_success() {
@@ -324,7 +366,7 @@ impl Tool for FetchTool {
 
         if is_truncated {
             let start = input.start_index.unwrap_or(0);
-            let end = start + final_content.len();
+            let end = start + final_content.chars().count();
             result.push_str(&format!(
                 "Showing: characters {}-{} (truncated)\n",
                 start, end
@@ -336,6 +378,17 @@ impl Tool for FetchTool {
 
         Ok(result.into())
     }
+}
+
+/// Format an error with its causes, which say why a request failed
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(&format!(": {}", cause));
+        source = cause.source();
+    }
+    message
 }
 
 /// Parse fetch output header into metadata fields
@@ -764,7 +817,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let tool = FetchTool::new();
+        let tool = FetchTool::unrestricted();
         let input = test_input(format!("{}/test", mock_server.uri()));
 
         let result = tool.execute(input).await.unwrap();
@@ -785,7 +838,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let tool = FetchTool::new();
+        let tool = FetchTool::unrestricted();
         let input = test_input(format!("{}/notfound", mock_server.uri()));
 
         let result = tool.execute(input).await;
@@ -808,7 +861,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let tool = FetchTool::new();
+        let tool = FetchTool::unrestricted();
         let mut input = test_input(format!("{}/slow", mock_server.uri()));
         input.timeout_seconds = 1; // Short timeout
 
@@ -830,7 +883,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let tool = FetchTool::new();
+        let tool = FetchTool::unrestricted();
         let mut input = test_input(format!("{}/raw", mock_server.uri()));
         input.raw = true;
 
@@ -861,7 +914,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let tool = FetchTool::new();
+        let tool = FetchTool::unrestricted();
         let mut input = test_input(format!("{}/paginated", mock_server.uri()));
         input.start_index = Some(0);
         input.max_length = Some(50);
@@ -892,5 +945,83 @@ mod tests {
         assert!(result.is_err());
         // The error message may vary based on implementation
         // Just verify it fails for non-HTTP schemes
+    }
+
+    // ==================== Address restriction tests ====================
+
+    /// A server that fails the test if it gets any request
+    async fn unreachable_server() -> MockServer {
+        let mock_server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_body_string("secret"))
+            .expect(0)
+            .mount(&mock_server)
+            .await;
+        mock_server
+    }
+
+    #[tokio::test]
+    async fn test_fetch_rejects_private_addresses() {
+        let mock_server = unreachable_server().await;
+        let port = mock_server.address().port();
+
+        // The first is a literal address, the second goes through name resolution
+        for host in ["127.0.0.1", "localhost"] {
+            for force in [false, true] {
+                let mut input = test_input(format!("http://{host}:{port}/"));
+                input.force = force;
+
+                let error = FetchTool::new().execute(input).await.unwrap_err();
+
+                let error = error.to_string();
+                assert!(error.contains("is not a public address"), "{error}");
+            }
+        }
+    }
+
+    /// Checks the redirect policy with a client that may connect to the first server.
+    #[tokio::test]
+    async fn test_redirect_to_private_address_is_not_followed() {
+        let target = unreachable_server().await;
+        let redirecting = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(302).insert_header("Location", target.uri()))
+            .mount(&redirecting)
+            .await;
+
+        let client = Client::builder()
+            .redirect(redirect_policy())
+            .build()
+            .unwrap();
+        let error = client.get(redirecting.uri()).send().await.unwrap_err();
+
+        assert!(with_causes(&error).contains("is not a public address"));
+    }
+
+    #[tokio::test]
+    async fn test_robots_txt_uses_the_port_of_the_url() {
+        let mock_server = MockServer::start().await;
+        Mock::given(path("/robots.txt"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("User-agent: *\nDisallow: /private"),
+            )
+            .mount(&mock_server)
+            .await;
+
+        let input = test_input(format!("{}/private/page?q=1", mock_server.uri()));
+        let error = FetchTool::unrestricted().execute(input).await.unwrap_err();
+
+        assert!(error.to_string().contains("disallowed by robots.txt"));
+    }
+
+    #[test]
+    fn test_paginate_content_counts_characters() {
+        let tool = FetchTool::new();
+
+        let page = tool.paginate_content("aéé世界".to_string(), Some(2), Some(2));
+        assert_eq!(page, ("é世".to_string(), true, 5));
+
+        let page = tool.paginate_content("aéé世界".to_string(), Some(2), Some(usize::MAX));
+        assert_eq!(page, ("é世界".to_string(), false, 5));
     }
 }

@@ -32,7 +32,7 @@ impl SqliteStore {
     /// Create new SQLite store at path
     ///
     /// Creates database file and tables if they don't exist.
-    /// Path can be relative or absolute.
+    /// Path can be relative or absolute. On Unix, only the file's owner can access it.
     pub fn new(path: impl Into<PathBuf>) -> Result<Self, SessionError> {
         let path = path.into();
 
@@ -44,6 +44,14 @@ impl SqliteStore {
 
         let conn = Connection::open(&path)
             .map_err(|e| SessionError::Storage(format!("Failed to open database: {}", e)))?;
+
+        // Conversations can hold secrets. SQLite gives its journal files the same permissions.
+        #[cfg(unix)]
+        if let Some(file) = conn.path().filter(|path| !path.is_empty()) {
+            use std::os::unix::fs::PermissionsExt;
+            // Not every file system can change permissions
+            let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+        }
 
         // Initialize schema
         conn.execute_batch(include_str!("schema.sql"))
@@ -808,5 +816,26 @@ mod tests {
         assert_eq!(loaded.messages[0].content, "Hello 世界! 🌍 Привет مرحبا");
         assert_eq!(loaded.messages[0].tool_calls[0].name, "工具");
         assert_eq!(loaded.messages[0].tool_results[0].content, "Ελληνικά");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_database_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("sessions.db");
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+
+        drop(SqliteStore::new(&path).unwrap());
+        assert_eq!(mode(), 0o600);
+
+        // A database from an earlier version
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let store = SqliteStore::new(&path).unwrap();
+        assert_eq!(mode(), 0o600);
+        store.get_or_create_session().await.unwrap();
+
+        SqliteStore::new(":memory:").unwrap();
     }
 }

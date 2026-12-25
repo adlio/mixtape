@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update compatible dependencies to releases that fix known RustSec advisories, and raise the minimum `serde_json` (1.0.157) and `url` (2.5.9) versions. `rusqlite` 0.44 bundles a SQLite release that fixes CVE-2026-119375.
 - An approval response can store a grant only for the tool call that is waiting. A grant for another tool or other parameters now denies the call and is not saved.
 - `FileGrantStore` no longer writes session approvals to its file, where they stayed valid after a restart.
+- On Unix, only the owner can read the grants file and the CLI's session database. Existing files are changed when they are next written or opened.
+- The Anthropic client doesn't follow redirects, which would send the API key to another host.
 - The fetch tool refuses loopback, private, link-local and other non-public addresses, including after name resolution and redirects. Before, a prompt could make it read local services or cloud metadata.
 - The AWS tool checks the service and region it gets from the model. A crafted value could send a signed request, with its session token, to a host outside AWS.
 - The fetch tool rejects pages over 10 MiB and pages with elements nested more than 512 deep. A small page with thousands of nested elements could overflow the stack and end the whole process.

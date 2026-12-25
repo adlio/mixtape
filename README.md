@@ -39,7 +39,7 @@ leverage foundational agentic tools.
 # In your Cargo.toml
 
 [dependencies]
-mixtape-core = { version = "=0.6.0", features = ["bedrock"] }
+mixtape-core = { version = "=0.7.0", features = ["bedrock"] }
 ```
 
 | Feature     | Description            |
@@ -166,8 +166,8 @@ Save conversations to SQLite (requires `session` feature and `mixtape-cli` crate
 
 ```toml
 [dependencies]
-mixtape-core = { version = "=0.6.0", features = ["bedrock", "session"] }
-mixtape-cli = "=0.6.0"
+mixtape-core = { version = "=0.7.0", features = ["bedrock", "session"] }
+mixtape-cli = "=0.7.0"
 ```
 
 ```rust

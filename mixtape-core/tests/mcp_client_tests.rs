@@ -437,3 +437,56 @@ async fn test_agent_shutdown_disconnects_mcp() {
     // Shutdown should disconnect all MCP clients without panicking
     agent.shutdown().await;
 }
+
+#[tokio::test]
+async fn test_config_file_tools_have_server_prefix() {
+    let (command, _) = mock_mcp_server::command();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mcp.json");
+    let config = serde_json::json!({"mcpServers": {"my.server": {"command": command}}});
+    std::fs::write(&path, config.to_string()).unwrap();
+
+    let from_builder = Agent::builder()
+        .provider(MockProvider::new().with_text("Done"))
+        .with_mcp_config_file(&path)
+        .build()
+        .await
+        .unwrap();
+    let mut added_later = Agent::builder()
+        .provider(MockProvider::new().with_text("Done"))
+        .build()
+        .await
+        .unwrap();
+    added_later.add_mcp_config_file(&path).await.unwrap();
+
+    for agent in [from_builder, added_later] {
+        let names: Vec<String> = agent.list_tools().into_iter().map(|t| t.name).collect();
+        // Model providers don't accept dots in tool names
+        assert_eq!(names, ["my_server_echo", "my_server_add", "my_server_fail"]);
+        agent.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn test_local_server_does_not_inherit_environment() {
+    // Cargo sets this for the test process
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+
+    let (command, _) = mock_mcp_server::command();
+    let transport = McpTransport::stdio(command).env("MIXTAPE_TEST_TOKEN", "secret");
+    let client = McpClient::new(McpServerConfig::new("env", transport)).unwrap();
+    let result = client
+        .call_tool("env".to_string(), serde_json::json!({}))
+        .await
+        .unwrap();
+    client.disconnect().await.unwrap();
+
+    let names: Vec<&str> = result["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .split(',')
+        .collect();
+    assert!(names.contains(&"PATH"));
+    assert!(names.contains(&"MIXTAPE_TEST_TOKEN"));
+    assert!(!names.contains(&"CARGO_MANIFEST_DIR"), "{names:?}");
+}

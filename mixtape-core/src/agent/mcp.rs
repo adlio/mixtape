@@ -44,6 +44,7 @@ impl AgentBuilder {
     ///
     /// The file will be loaded and servers connected when `.build().await` is called.
     /// Supports Claude Desktop/Code config file format with environment variable expansion.
+    /// Each tool name starts with the name of its server, such as `github_search`.
     ///
     /// # Example
     ///
@@ -72,53 +73,18 @@ pub(super) async fn connect_mcp_servers(
     servers: Vec<McpServerConfig>,
     config_files: Vec<std::path::PathBuf>,
 ) -> Result<(), crate::error::Error> {
-    // Connect to individually specified servers
     for config in servers {
-        let client = Arc::new(
-            McpClient::new(config.clone()).map_err(|e| crate::error::Error::Mcp(e.to_string()))?,
-        );
-        let tools = client
-            .list_tools()
+        agent
+            .add_mcp_server(config)
             .await
             .map_err(|e| crate::error::Error::Mcp(e.to_string()))?;
-
-        for tool_def in tools {
-            if config.should_include_tool(&tool_def.name) {
-                let adapter = if let Some(namespace) = config.namespace() {
-                    McpToolAdapter::new_with_namespace(Arc::clone(&client), tool_def, namespace)
-                } else {
-                    McpToolAdapter::new(Arc::clone(&client), tool_def)
-                };
-                agent.add_tool(adapter);
-            }
-        }
-        agent.mcp_clients.push(client);
     }
 
-    // Connect to servers from config files
     for path in config_files {
-        let server_configs = load_config_file(&path)
+        agent
+            .add_mcp_config_file(&path)
             .await
             .map_err(|e| crate::error::Error::Mcp(e.to_string()))?;
-
-        for config in server_configs {
-            let client = Arc::new(
-                McpClient::new(config.clone())
-                    .map_err(|e| crate::error::Error::Mcp(e.to_string()))?,
-            );
-            let tools = client
-                .list_tools()
-                .await
-                .map_err(|e| crate::error::Error::Mcp(e.to_string()))?;
-
-            for tool_def in tools {
-                if config.should_include_tool(&tool_def.name) {
-                    let adapter = McpToolAdapter::new(Arc::clone(&client), tool_def);
-                    agent.add_tool(adapter);
-                }
-            }
-            agent.mcp_clients.push(client);
-        }
     }
 
     Ok(())
@@ -175,6 +141,8 @@ impl Agent {
     /// configuration, prefer using the builder:
     /// `Agent::builder().with_mcp_config_file(path).build().await`
     ///
+    /// Each tool name starts with the name of its server, such as `github_search`.
+    ///
     /// # Example
     /// ```ignore
     /// agent.add_mcp_config_file("~/.claude.json").await?;
@@ -183,22 +151,8 @@ impl Agent {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> Result<(), McpError> {
-        let server_configs = load_config_file(path).await?;
-
-        for config in server_configs {
-            let client = Arc::new(McpClient::new(config.clone())?);
-            let tools = client.list_tools().await?;
-
-            // Filter tools based on the config's tool filter
-            for tool_def in tools {
-                if config.should_include_tool(&tool_def.name) {
-                    let adapter = McpToolAdapter::new(Arc::clone(&client), tool_def);
-                    self.add_tool(adapter);
-                }
-            }
-
-            // Store client for shutdown cleanup
-            self.mcp_clients.push(client);
+        for config in load_config_file(path).await? {
+            self.add_mcp_server(config).await?;
         }
 
         Ok(())

@@ -260,6 +260,10 @@ let agent = Agent::builder()
     .await?;
 ```
 
+Tool names start with the server's name, such as `filesystem_read_file`. Local servers don't inherit
+your environment variables, apart from basic ones such as `PATH`. Pass the ones a server needs with
+`.env()`, or with `"env": {"NAME": "${NAME}"}` in a config file.
+
 ## Hierarchical Agents
 
 Wrap agents as tools to create orchestrator patterns:

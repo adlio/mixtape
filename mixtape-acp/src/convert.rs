@@ -86,6 +86,9 @@ pub(crate) fn agent_error_to_stop_reason(
         mixtape_core::AgentError::MaxTokensExceeded => {
             Ok(agent_client_protocol::StopReason::MaxTokens)
         }
+        mixtape_core::AgentError::MaxModelCallsExceeded(_) => {
+            Ok(agent_client_protocol::StopReason::MaxTurnRequests)
+        }
         mixtape_core::AgentError::ContentFiltered => Ok(agent_client_protocol::StopReason::Refusal),
         other => Err(agent_client_protocol::Error::internal_error().data(other.to_string())),
     }

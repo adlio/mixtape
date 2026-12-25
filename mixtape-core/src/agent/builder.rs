@@ -20,7 +20,9 @@ use crate::provider::ModelProvider;
 use crate::tool::{box_tool, DynTool, Tool};
 
 use super::context::{ContextConfig, ContextSource};
-use super::types::{DEFAULT_MAX_CONCURRENT_TOOLS, DEFAULT_PERMISSION_TIMEOUT};
+use super::types::{
+    DEFAULT_MAX_CONCURRENT_TOOLS, DEFAULT_MAX_MODEL_CALLS, DEFAULT_PERMISSION_TIMEOUT,
+};
 use super::Agent;
 
 #[cfg(feature = "session")]
@@ -73,6 +75,7 @@ pub struct AgentBuilder {
     tools: Vec<Box<dyn DynTool>>,
     system_prompt: Option<String>,
     max_concurrent_tools: usize,
+    max_model_calls: usize,
     /// Custom grant store (if None, uses MemoryGrantStore)
     pub(super) grant_store: Option<Box<dyn GrantStore>>,
     /// Policy for tools without grants (default: AutoDeny)
@@ -110,6 +113,7 @@ impl AgentBuilder {
             tools: Vec::new(),
             system_prompt: None,
             max_concurrent_tools: DEFAULT_MAX_CONCURRENT_TOOLS,
+            max_model_calls: DEFAULT_MAX_MODEL_CALLS,
             grant_store: None,
             authorization_policy: ToolAuthorizationPolicy::default(), // AutoDeny by default
             authorization_timeout: DEFAULT_PERMISSION_TIMEOUT,
@@ -324,6 +328,17 @@ impl AgentBuilder {
     /// Set the maximum number of tools that can execute concurrently
     pub fn with_max_concurrent_tools(mut self, max: usize) -> Self {
         self.max_concurrent_tools = max;
+        self
+    }
+
+    /// Set how many times one run can call the model. The default is 200.
+    ///
+    /// The model is called again each time it has used tools, so this limits how long a run
+    /// can go on by itself. A run that needs more calls fails with
+    /// [`AgentError::MaxModelCallsExceeded`](super::AgentError::MaxModelCallsExceeded). The
+    /// conversation is kept, so the next run can continue the work.
+    pub fn with_max_model_calls(mut self, max: usize) -> Self {
+        self.max_model_calls = max;
         self
     }
 
@@ -559,6 +574,7 @@ impl AgentBuilder {
             provider,
             system_prompt: self.system_prompt,
             max_concurrent_tools: self.max_concurrent_tools,
+            max_model_calls: self.max_model_calls,
             tools: self.tools,
             hooks: Arc::new(parking_lot::RwLock::new(HashMap::new())),
             next_hook_id: AtomicU64::new(0),

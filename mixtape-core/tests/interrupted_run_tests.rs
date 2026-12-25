@@ -4,7 +4,7 @@ use common::MockProvider;
 use mixtape_core::provider::{ModelProvider, ProviderError};
 
 use mixtape_core::types::{ContentBlock, Message, Role, ToolDefinition};
-use mixtape_core::{Agent, ModelResponse, Tool, ToolError, ToolResult};
+use mixtape_core::{Agent, AgentError, ModelResponse, Tool, ToolError, ToolResult};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -115,5 +115,63 @@ async fn test_run_after_failed_model_call_keeps_roles_alternating() {
     assert_eq!(
         roles(&last_messages.lock().unwrap()),
         [Role::User, Role::Assistant, Role::User]
+    );
+}
+
+struct QuickTool;
+
+impl Tool for QuickTool {
+    type Input = serde_json::Value;
+
+    fn name(&self) -> &str {
+        "quick"
+    }
+
+    fn description(&self) -> &str {
+        "Returns at once"
+    }
+
+    async fn execute(&self, _input: serde_json::Value) -> Result<ToolResult, ToolError> {
+        Ok("ok".into())
+    }
+}
+
+#[tokio::test]
+async fn test_run_stops_at_the_limit_of_model_calls() {
+    let provider = MockProvider::new()
+        .with_tool_use("quick", serde_json::json!({}))
+        .with_tool_use("quick", serde_json::json!({}))
+        .with_text("Done");
+    let last_messages: Arc<Mutex<Vec<Message>>> = Arc::default();
+    let agent = Agent::builder()
+        .provider(RecordingProvider {
+            inner: provider,
+            last_messages: Arc::clone(&last_messages),
+        })
+        .add_trusted_tool(QuickTool)
+        .with_max_model_calls(2)
+        .build()
+        .await
+        .unwrap();
+
+    let error = agent.run("Work").await.unwrap_err();
+    assert!(matches!(error, AgentError::MaxModelCallsExceeded(2)));
+
+    // The next run has its own limit and continues the conversation
+    let response = agent.run("Continue").await.unwrap();
+    assert_eq!(response.text(), "Done");
+    assert_eq!(response.model_calls, 1);
+    let messages = last_messages.lock().unwrap();
+    assert_eq!(
+        roles(&messages),
+        [
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Assistant,
+            Role::User
+        ]
     );
 }

@@ -247,6 +247,10 @@ fn all_mappable_agent_errors_covered() {
             agent_client_protocol::StopReason::MaxTokens,
         ),
         (
+            mixtape_core::AgentError::MaxModelCallsExceeded(200),
+            agent_client_protocol::StopReason::MaxTurnRequests,
+        ),
+        (
             mixtape_core::AgentError::ContentFiltered,
             agent_client_protocol::StopReason::Refusal,
         ),

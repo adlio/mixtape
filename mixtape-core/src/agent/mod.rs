@@ -22,7 +22,7 @@ pub use builder::AgentBuilder;
 pub use context::{ContextConfig, ContextError, ContextLoadResult, ContextSource};
 pub use types::{
     AgentError, AgentResponse, PermissionError, TokenUsageStats, ToolCallInfo, ToolInfo,
-    DEFAULT_MAX_CONCURRENT_TOOLS, DEFAULT_PERMISSION_TIMEOUT,
+    DEFAULT_MAX_CONCURRENT_TOOLS, DEFAULT_MAX_MODEL_CALLS, DEFAULT_PERMISSION_TIMEOUT,
 };
 
 #[cfg(feature = "session")]
@@ -68,6 +68,8 @@ pub struct Agent {
     pub(super) provider: Arc<dyn ModelProvider>,
     pub(super) system_prompt: Option<String>,
     pub(super) max_concurrent_tools: usize,
+    /// Maximum number of model calls in a run
+    pub(super) max_model_calls: usize,
     pub(super) tools: Vec<Box<dyn DynTool>>,
     pub(super) hooks: Arc<parking_lot::RwLock<HashMap<HookId, Arc<dyn AgentHook>>>>,
     pub(super) next_hook_id: AtomicU64,

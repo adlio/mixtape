@@ -13,7 +13,8 @@ pub struct StartProcessInput {
     /// Command to execute
     pub command: String,
 
-    /// Optional timeout in milliseconds (default: no timeout)
+    /// Optional timeout in milliseconds, after which the process and the processes it started
+    /// are killed (default: no timeout)
     #[serde(default)]
     pub timeout_ms: Option<u64>,
 

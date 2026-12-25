@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Streaming from the Anthropic API keeps signed thinking blocks, so tool loops send the model's reasoning back.
+- `timeout_ms` on the `start_process` tool kills the process when the time is up. Before, it only changed the reported status. The timeout and `force_terminate` also kill the processes that the command started.
+- The process tools keep the last 256 KiB of a process's output instead of all of it, and keep reading after output that is not UTF-8. Sending input to a process that doesn't read it fails after 10 seconds instead of blocking the process tools.
 - Cancelling in an ACP editor stops the agent and its pending approvals. Before, it only closed the session, and the agent kept calling tools. The prompt now returns `cancelled` and the session stays usable.
 - An agent can run again after a run failed or its future was dropped. The next run completes the history, which providers could otherwise reject.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.

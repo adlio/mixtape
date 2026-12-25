@@ -31,7 +31,7 @@ impl Tool for ReadProcessOutputTool {
     }
 
     fn description(&self) -> &str {
-        "Read accumulated output from a running process. Can optionally clear the buffer after reading."
+        "Read accumulated output from a running process. Only the last 256 KiB are kept. Can optionally clear the buffer after reading."
     }
 
     fn format_output_plain(&self, result: &ToolResult) -> String {

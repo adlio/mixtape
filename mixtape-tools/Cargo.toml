@@ -73,5 +73,6 @@ sqlparser = { workspace = true, optional = true }
 nix.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 wiremock.workspace = true

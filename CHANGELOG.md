@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The fetch tool extracts articles with `dom_smoothie` instead of the unmaintained `readability-rust`. Page titles now come from the page's title metadata, where some came from a heading before, and the extracted text can differ slightly.
 - **Breaking:** `FetchTool::new` reaches only public internet addresses and ignores proxy settings. Use the new `FetchTool::unrestricted` to fetch from local servers or through a proxy.
 - **Breaking:** `UseAwsInput` no longer has `profile_name`, which was ignored. Set the profile with `UseAwsToolBuilder::profile`. The AWS tool doesn't follow redirects.
+- **Breaking:** `edit_block` replaces only an exact match by default. If there is none, the error shows the most similar text. Fuzzy matching must be enabled in each call, and `fuzzy_threshold` is at least 0.7. Before, an edit could replace text that differed from the text in the approval prompt.
 - MCP over HTTP follows only same-origin 307 and 308 redirects, so configured headers are not sent to another host. JSON responses larger than 16 MiB are rejected.
 - MCP over HTTPS trusts the system's CA certificates instead of a bundled set. Minimal containers need a CA certificate package.
 - **Breaking:** tools from an MCP config file get their server's name as a prefix, such as `github_search`, as tools from `with_mcp_server` already did. Before, a server could offer a tool under the name of one you had already trusted. Update grants and prompts that use the old names. In a prefix made from a server's name, characters that model providers reject become underscores.
@@ -58,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An agent can run again after a run failed or its future was dropped. The next run completes the history, which providers could otherwise reject.
 - A tool call without arguments that is streamed from the Anthropic API has an empty object as its input instead of null.
 - Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
+- `edit_block` and `read_multiple_files` no longer panic on multi-byte characters, `read_multiple_files` no longer hangs with a `concurrency` of 0, and `edit_block` no longer blocks other tasks while it looks for similar text.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.
 - The fetch tool's `start_index` and `max_length` count characters, as documented. They counted bytes, and a cut in the middle of a character was a panic. It also reads `robots.txt` from the port in the URL.
 - SQLite queries that use `WITH` work when only some tables may be read. The names they define were treated as tables and refused.
@@ -75,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FileGrantStore` no longer writes session approvals to its file, where they stayed valid after a restart.
 - The fetch tool refuses loopback, private, link-local and other non-public addresses, including after name resolution and redirects. Before, a prompt could make it read local services or cloud metadata.
 - The AWS tool checks the service and region it gets from the model. A crafted value could send a signed request, with its session token, to a host outside AWS.
+- The fetch tool rejects pages over 10 MiB and pages with elements nested more than 512 deep. A small page with thousands of nested elements could overflow the stack and end the whole process.
 - Upgrade `rmcp` from 0.11 to 3.17, fixing RUSTSEC-2026-0462 and RUSTSEC-2026-0189.
 - Table permissions on the SQLite tools could be bypassed. A restricted table is now found wherever a statement uses it, including subqueries in the `SELECT` list and `ORDER BY`, and however its name is written (`Secrets`, `"secrets"`, `main.secrets`). Bulk insert no longer runs SQL placed in a table or column name.
 - **Breaking:** The configured SQLite schema tool checks table permissions, which it ignored before. Creating, altering or dropping a table, view, index or trigger needs write permission, and copying or renaming a table also needs read permission. While any table is restricted, `CREATE VIRTUAL TABLE`, `DROP INDEX` and `DROP TRIGGER` are refused.

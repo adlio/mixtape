@@ -91,7 +91,7 @@ All filesystem tools validate paths against a configurable base directory.
 
 | Tool | Description |
 |------|-------------|
-| `edit_block` | Replace text blocks with exact or fuzzy matching |
+| `edit_block` | Replace text blocks with exact matching, or fuzzy matching if enabled in the call |
 
 ### Web
 

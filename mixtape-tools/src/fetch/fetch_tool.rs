@@ -1,8 +1,9 @@
+use super::nesting::is_too_deep;
 use super::public_address::{check_url, redirect_policy, PublicResolver};
 use crate::prelude::*;
 use dom_smoothie::Readability;
 use html2md::parse_html;
-use reqwest::Client;
+use reqwest::{Client, Response};
 use robotstxt::DefaultMatcher;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,7 +52,46 @@ fn default_timeout() -> u64 {
     30
 }
 
+/// Largest page to download. The limit applies after decompression.
+const MAX_PAGE_BYTES: usize = 10 * 1024 * 1024;
+
+/// How much of a `robots.txt` file to read. RFC 9309 requires at least 500 KiB.
+const MAX_ROBOTS_BYTES: usize = 500 * 1024;
+
+/// Read the start of a response body and decode it like [`Response::text`].
+///
+/// Returns whether the body had more than `limit` bytes.
+async fn read_text(mut response: Response, limit: usize) -> reqwest::Result<(String, bool)> {
+    let headers = std::mem::take(response.headers_mut());
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        body.extend_from_slice(&chunk);
+        if body.len() > limit {
+            break;
+        }
+    }
+    let too_large = body.len() > limit;
+    body.truncate(limit);
+
+    let mut complete = http::Response::new(body);
+    *complete.headers_mut() = headers;
+    Ok((Response::from(complete).text().await?, too_large))
+}
+
+/// Extract title and main content from HTML using Mozilla's Readability algorithm
+fn extract_content(html: &str) -> (Option<String>, String) {
+    if let Ok(article) = Readability::new(html, None, None).and_then(|mut r| r.parse()) {
+        let title = Some(article.title).filter(|title| !title.is_empty());
+        return (title, article.content.to_string());
+    }
+
+    // Fallback: return the entire HTML if readability extraction fails
+    (None, html.to_string())
+}
+
 /// Tool for fetching and processing web content
+///
+/// Pages over 10 MiB, or with elements nested more than 512 deep, are not returned.
 ///
 /// The model chooses the URL, and a page can redirect to another one. By default the tool
 /// reaches only public internet addresses, so that a request can't read services on this
@@ -127,8 +167,8 @@ impl FetchTool {
             return Ok(true); // No robots.txt or error, allow
         }
 
-        let robots_content = match robots_response.text().await {
-            Ok(content) => content,
+        let robots_content = match read_text(robots_response, MAX_ROBOTS_BYTES).await {
+            Ok((content, _)) => content,
             Err(e) => return Err(format!("Failed to read robots.txt: {}", e).into()),
         };
 
@@ -137,22 +177,6 @@ impl FetchTool {
         let url_str = url.as_str();
 
         Ok(matcher.one_agent_allowed_by_robots(&robots_content, user_agent, url_str))
-    }
-
-    /// Extract main content from HTML using Mozilla's Readability algorithm
-    fn extract_content(&self, html: &str, _url: &str) -> (Option<String>, String) {
-        if let Ok(article) = Readability::new(html, None, None).and_then(|mut r| r.parse()) {
-            let title = Some(article.title).filter(|title| !title.is_empty());
-            return (title, article.content.to_string());
-        }
-
-        // Fallback: return the entire HTML if readability extraction fails
-        (None, html.to_string())
-    }
-
-    /// Convert HTML to Markdown
-    fn html_to_markdown(&self, html: &str) -> String {
-        parse_html(html)
     }
 
     /// Paginate content by characters
@@ -335,20 +359,37 @@ impl Tool for FetchTool {
         }
 
         // Get the HTML content
-        let html = response
-            .text()
+        let (html, too_large) = read_text(response, MAX_PAGE_BYTES)
             .await
             .map_err(|e| ToolError::from(format!("Failed to read response body: {}", e)))?;
+        if too_large {
+            return Err(format!(
+                "The page is larger than the limit of {} MiB",
+                MAX_PAGE_BYTES / (1024 * 1024)
+            )
+            .into());
+        }
 
-        // Extract main content and title using Readability
-        let (title, content_html) = self.extract_content(&html, &input.url);
+        // A large page can take seconds to process, so don't block other tasks
+        let raw = input.raw;
+        let (title, processed_content) = tokio::task::spawn_blocking(move || {
+            if is_too_deep(&html) {
+                return Err(ToolError::from("The page has too many nested elements"));
+            }
 
-        // Convert to markdown unless raw is requested
-        let processed_content = if input.raw {
-            content_html
-        } else {
-            self.html_to_markdown(&content_html)
-        };
+            // Extract main content and title using Readability
+            let (title, content_html) = extract_content(&html);
+
+            // Convert to markdown unless raw is requested
+            let content = if raw {
+                content_html
+            } else {
+                parse_html(&content_html)
+            };
+            Ok((title, content))
+        })
+        .await
+        .map_err(|e| ToolError::from(format!("Failed to process the page: {}", e)))??;
 
         // Apply pagination
         let (final_content, is_truncated, total_length) =
@@ -735,7 +776,6 @@ mod tests {
 
     #[test]
     fn test_extract_content() {
-        let tool = FetchTool::new();
         let html = r#"
             <html>
                 <head><title>Test Page</title></head>
@@ -750,7 +790,7 @@ mod tests {
             </html>
         "#;
 
-        let (title, content) = tool.extract_content(html, "https://example.com/test");
+        let (title, content) = extract_content(html);
         assert_eq!(title, Some("Test Page".to_string()));
         // The content should include the article body
         assert!(content.contains("This is the article content"));
@@ -784,9 +824,8 @@ mod tests {
 
     #[test]
     fn test_html_to_markdown() {
-        let tool = FetchTool::new();
         let html = "<h1>Title</h1><p>Paragraph with <strong>bold</strong> text.</p>";
-        let markdown = tool.html_to_markdown(html);
+        let markdown = parse_html(html);
 
         assert!(markdown.contains("Title"));
         assert!(markdown.contains("Paragraph"));
@@ -1023,5 +1062,69 @@ mod tests {
 
         let page = tool.paginate_content("aéé世界".to_string(), Some(2), Some(usize::MAX));
         assert_eq!(page, ("é世界".to_string(), false, 5));
+    }
+
+    #[tokio::test]
+    async fn test_fetch_rejects_large_page() {
+        let mock_server = MockServer::start().await;
+        for (route, size) in [("/fits", MAX_PAGE_BYTES), ("/large", MAX_PAGE_BYTES + 1)] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b'x'; size]))
+                .mount(&mock_server)
+                .await;
+        }
+
+        let response = reqwest::get(format!("{}/fits", mock_server.uri()))
+            .await
+            .unwrap();
+        let (text, too_large) = read_text(response, MAX_PAGE_BYTES).await.unwrap();
+        assert_eq!((text.len(), too_large), (MAX_PAGE_BYTES, false));
+
+        let error = FetchTool::unrestricted()
+            .execute(test_input(format!("{}/large", mock_server.uri())))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The page is larger than the limit of 10 MiB"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_large_robots_txt_is_cut() {
+        let mock_server = MockServer::start().await;
+        let robots = format!(
+            "User-agent: *\nDisallow: /private\n{}",
+            "#\n".repeat(MAX_ROBOTS_BYTES)
+        );
+        Mock::given(method("GET"))
+            .and(path("/robots.txt"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(robots))
+            .mount(&mock_server)
+            .await;
+
+        let mut input = test_input(format!("{}/private", mock_server.uri()));
+        input.force = false;
+        let error = FetchTool::unrestricted().execute(input).await.unwrap_err();
+        assert!(
+            error.to_string().contains("disallowed by robots.txt"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_fetch_rejects_deeply_nested_page() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<div>".repeat(100_000)))
+            .mount(&mock_server)
+            .await;
+
+        let error = FetchTool::unrestricted()
+            .execute(test_input(mock_server.uri()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "The page has too many nested elements");
     }
 }

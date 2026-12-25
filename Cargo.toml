@@ -96,6 +96,9 @@ mime_guess = "2.0"
 
 # Web scraping
 html2md = "0.2"
+# The parser that html2md uses. Keep these versions in step with it.
+html5ever = "0.39"
+markup5ever_rcdom = "0.39"
 robotstxt = "0.3"
 dom_smoothie = "0.20"
 

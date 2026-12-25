@@ -20,7 +20,7 @@ pub struct ReadMultipleFilesInput {
     /// List of file paths to read (relative to base path)
     pub paths: Vec<PathBuf>,
 
-    /// Maximum number of files to read concurrently (default: 10)
+    /// Maximum number of files to read concurrently (default: 10, at most 50)
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
 }
@@ -263,7 +263,7 @@ impl Tool for ReadMultipleFilesTool {
     }
 
     async fn execute(&self, input: Self::Input) -> std::result::Result<ToolResult, ToolError> {
-        let concurrency = input.concurrency.min(50); // Cap at 50 to prevent resource exhaustion
+        let concurrency = input.concurrency.clamp(1, 50); // Cap at 50 to prevent resource exhaustion
 
         let results: Vec<FileReadResult> = stream::iter(input.paths)
             .map(|path| self.read_single_file(path))
@@ -283,14 +283,13 @@ impl Tool for ReadMultipleFilesTool {
         for result in &results {
             match (&result.content, &result.error) {
                 (Some(file_content), None) => {
-                    let preview = if file_content.len() > 200 {
-                        format!(
+                    let preview = match file_content.char_indices().nth(200) {
+                        Some((end, _)) => format!(
                             "{}... ({} bytes total)",
-                            &file_content[..200],
+                            &file_content[..end],
                             file_content.len()
-                        )
-                    } else {
-                        file_content.clone()
+                        ),
+                        None => file_content.clone(),
                     };
                     content.push_str(&format!("✓ {}\n{}\n\n", result.path, preview));
                 }
@@ -664,5 +663,38 @@ mod tests {
         assert!(text.contains("✓ good2.txt"));
         assert!(text.contains("✗ ../../etc/passwd"));
         assert!(text.contains("✗ missing.txt"));
+    }
+
+    #[tokio::test]
+    async fn test_preview_does_not_split_characters() {
+        let dir = TempDir::new().unwrap();
+        // Byte 200 is in the middle of a character
+        fs::write(dir.path().join("a.txt"), format!("x{}", "é".repeat(300))).unwrap();
+        let tool = ReadMultipleFilesTool::with_base_path(dir.path().to_path_buf());
+
+        let input = ReadMultipleFilesInput {
+            paths: vec![PathBuf::from("a.txt")],
+            concurrency: 1,
+        };
+        let text = tool.execute(input).await.unwrap().as_text();
+
+        let expected = format!("x{}... (601 bytes total)", "é".repeat(199));
+        assert!(text.contains(&expected), "{text}");
+    }
+
+    #[tokio::test]
+    async fn test_concurrency_of_zero_reads_files() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("a.txt"), "content").unwrap();
+        let tool = ReadMultipleFilesTool::with_base_path(dir.path().to_path_buf());
+
+        let input = ReadMultipleFilesInput {
+            paths: vec![PathBuf::from("a.txt")],
+            concurrency: 0,
+        };
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), tool.execute(input));
+
+        let text = result.await.expect("should not hang").unwrap().as_text();
+        assert!(text.contains("content"), "{text}");
     }
 }

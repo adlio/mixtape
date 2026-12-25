@@ -19,11 +19,12 @@ pub struct EditBlockInput {
     #[serde(default = "default_replacements")]
     pub expected_replacements: usize,
 
-    /// Enable fuzzy matching if exact match fails (default: true)
-    #[serde(default = "default_fuzzy")]
+    /// If there is no exact match, replace the most similar text instead (default: false).
+    /// The replaced text can differ from old_string.
+    #[serde(default)]
     pub enable_fuzzy: bool,
 
-    /// Minimum similarity threshold for fuzzy matching (0.0-1.0, default: 0.7)
+    /// Minimum similarity threshold for fuzzy matching (0.7-1.0, default: 0.7)
     #[serde(default = "default_threshold")]
     pub fuzzy_threshold: f32,
 }
@@ -32,13 +33,15 @@ fn default_replacements() -> usize {
     1
 }
 
-fn default_fuzzy() -> bool {
-    true
-}
-
 fn default_threshold() -> f32 {
     0.7
 }
+
+/// Text that is less similar than this is not a match.
+const MIN_THRESHOLD: f32 = 0.7;
+
+/// Limit on the work of a fuzzy search, in compared character pairs. It takes a few seconds.
+const MAX_FUZZY_WORK: usize = 500_000_000;
 
 /// Result of a fuzzy match
 #[derive(Debug)]
@@ -60,6 +63,16 @@ impl Default for EditBlockTool {
     }
 }
 
+/// Whether a fuzzy search would take too long. It compares the pattern with every part of the text.
+fn is_too_much_work(text: &str, pattern: &str) -> bool {
+    let pattern_len = pattern.chars().count();
+    text.chars()
+        .count()
+        .saturating_mul(pattern_len)
+        .saturating_mul(pattern_len)
+        > MAX_FUZZY_WORK
+}
+
 impl EditBlockTool {
     /// Create a new EditBlockTool using the current working directory as the base path
     pub fn new() -> Self {
@@ -75,46 +88,34 @@ impl EditBlockTool {
 
     /// Find the best fuzzy match for a pattern in text
     fn find_fuzzy_match(text: &str, pattern: &str, threshold: f32) -> Option<FuzzyMatch> {
-        let pattern_len = pattern.len();
-        if pattern_len == 0 || pattern_len > text.len() {
+        let pattern_len = pattern.chars().count();
+        if pattern_len == 0 {
+            return None;
+        }
+
+        // Byte offset of each character, and of the end
+        let offsets: Vec<usize> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        let text_len = offsets.len() - 1;
+        if pattern_len > text_len {
             return None;
         }
 
         let mut best_match: Option<FuzzyMatch> = None;
         let mut best_similarity = threshold as f64;
 
-        // Slide a window across the text
-        for start in 0..=(text.len() - pattern_len) {
-            let end = (start + pattern_len).min(text.len());
-            let window = &text[start..end];
-
-            let similarity = normalized_levenshtein(pattern, window);
-
-            if similarity > best_similarity {
-                best_similarity = similarity;
-                best_match = Some(FuzzyMatch {
-                    start,
-                    end,
-                    similarity,
-                    matched_text: window.to_string(),
-                });
-            }
-        }
-
-        // Also try with slightly larger and smaller windows
+        // Slide a window across the text, and try slightly smaller and larger ones as well
         for window_size in [
-            pattern_len.saturating_sub(pattern_len / 10),
+            pattern_len,
+            pattern_len - pattern_len / 10,
             pattern_len + pattern_len / 10,
         ] {
-            if window_size == 0 || window_size > text.len() {
-                continue;
-            }
-
-            for start in 0..=(text.len() - window_size) {
-                let end = (start + window_size).min(text.len());
-                let window = &text[start..end];
-
-                let similarity = normalized_levenshtein(pattern, window);
+            for window in offsets.windows(window_size + 1) {
+                let (start, end) = (window[0], window[window_size]);
+                let similarity = normalized_levenshtein(pattern, &text[start..end]);
 
                 if similarity > best_similarity {
                     best_similarity = similarity;
@@ -122,7 +123,7 @@ impl EditBlockTool {
                         start,
                         end,
                         similarity,
-                        matched_text: window.to_string(),
+                        matched_text: text[start..end].to_string(),
                     });
                 }
             }
@@ -149,7 +150,7 @@ impl Tool for EditBlockTool {
     }
 
     fn description(&self) -> &str {
-        "Edit a file by replacing text. Supports exact matching with fallback to fuzzy matching. Preserves file line endings."
+        "Edit a file by replacing text. The text must match exactly, unless fuzzy matching is enabled. Preserves file line endings."
     }
 
     async fn execute(&self, input: Self::Input) -> std::result::Result<ToolResult, ToolError> {
@@ -170,10 +171,23 @@ impl Tool for EditBlockTool {
             // Exact match found
             let new_content = content.replace(&input.old_string, &input.new_string);
             (new_content, replacement_count, "exact".to_string())
-        } else if input.enable_fuzzy {
-            // Try fuzzy matching
-            match Self::find_fuzzy_match(&content, &input.old_string, input.fuzzy_threshold) {
-                Some(fuzzy_match) => {
+        } else {
+            if is_too_much_work(&content, &input.old_string) {
+                return Err("No exact match found. The file or old_string is too long to look for similar text".into());
+            }
+
+            // Look for similar text even if fuzzy matching is off, to help the model correct
+            // its input. Searching can take seconds, so don't block other tasks.
+            let threshold = input.fuzzy_threshold.max(MIN_THRESHOLD);
+            let (text, pattern) = (content.clone(), input.old_string.clone());
+            let similar = tokio::task::spawn_blocking(move || {
+                Self::find_fuzzy_match(&text, &pattern, threshold)
+            })
+            .await
+            .map_err(|e| ToolError::from(format!("Fuzzy matching failed: {}", e)))?;
+
+            match similar {
+                Some(fuzzy_match) if input.enable_fuzzy => {
                     let new_content = format!(
                         "{}{}{}",
                         &content[..fuzzy_match.start],
@@ -189,15 +203,22 @@ impl Tool for EditBlockTool {
 
                     (new_content, 1, info)
                 }
+                Some(fuzzy_match) => {
+                    return Err(format!(
+                        "No exact match found. The most similar text ({:.1}%) is:\n{}",
+                        fuzzy_match.similarity * 100.0,
+                        fuzzy_match.matched_text
+                    )
+                    .into());
+                }
                 None => {
                     return Err(format!(
-                        "No match found for the specified text (tried exact and fuzzy matching with threshold {:.1}%)",
-                        input.fuzzy_threshold * 100.0
-                    ).into());
+                        "No match found for the specified text, and nothing is more than {:.1}% similar",
+                        threshold * 100.0
+                    )
+                    .into());
                 }
             }
-        } else {
-            return Err("No exact match found and fuzzy matching is disabled".into());
         };
 
         // Validate replacement count
@@ -372,7 +393,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(input.expected_replacements, 1);
-        assert!(input.enable_fuzzy);
+        assert!(!input.enable_fuzzy);
         assert!((input.fuzzy_threshold - 0.7).abs() < 0.001);
     }
 
@@ -739,5 +760,58 @@ mod tests {
         let result = EditBlockTool::find_fuzzy_match(&text, &long_pattern, 0.5);
         // This exercises the continue branch for +10% window (110 > 105)
         assert!(result.is_some()); // Still finds match via exact or -10% window
+    }
+
+    #[test]
+    fn test_fuzzy_match_does_not_split_characters() {
+        let text = "naïve café, Привет мир";
+        let m = EditBlockTool::find_fuzzy_match(text, "Привед мир", 0.7).unwrap();
+        assert_eq!(m.matched_text, "Привет мир");
+        assert_eq!(&text[m.start..m.end], m.matched_text);
+    }
+
+    fn edit(old_string: &str, enable_fuzzy: bool, fuzzy_threshold: f32) -> EditBlockInput {
+        EditBlockInput {
+            file_path: PathBuf::from("test.txt"),
+            old_string: old_string.to_string(),
+            new_string: "new".to_string(),
+            expected_replacements: 1,
+            enable_fuzzy,
+            fuzzy_threshold,
+        }
+    }
+
+    /// Run an edit that should fail, and return its error.
+    async fn failed_edit(content: &str, input: EditBlockInput) -> String {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.txt");
+        fs::write(&path, content).unwrap();
+        let tool = EditBlockTool::with_base_path(dir.path().to_path_buf());
+
+        let error = tool.execute(input).await.unwrap_err().to_string();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        error
+    }
+
+    #[tokio::test]
+    async fn test_similar_text_is_only_suggested_by_default() {
+        let error = failed_edit("Hello, World!", edit("Worle", false, 0.7)).await;
+        assert!(error.ends_with("(80.0%) is:\nWorld"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn test_threshold_has_a_minimum() {
+        for threshold in [0.0, -1.0, f32::NAN] {
+            let error = failed_edit("keep = true", edit("drop = 12345", true, threshold)).await;
+            assert!(error.contains("more than 70.0% similar"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_no_long_search_for_similar_text() {
+        let content = "some text ".repeat(100_000);
+        let error = failed_edit(&content, edit(&"x".repeat(1000), true, 0.7)).await;
+        assert!(error.contains("too long"), "{error}");
     }
 }

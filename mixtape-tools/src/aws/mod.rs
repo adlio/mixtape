@@ -1,7 +1,7 @@
 //! AWS service integration tools for mixtape agents.
 //!
 //! This module provides a universal interface to AWS services, allowing agents to
-//! invoke any AWS API operation dynamically. It uses SigV4 signing for authentication
+//! invoke AWS API operations dynamically. It uses SigV4 signing for authentication
 //! and supports all AWS credential sources (environment variables, profiles, IAM roles, etc.).
 //!
 //! # Example
@@ -29,6 +29,7 @@
 //! }
 //! ```
 
+mod protocol;
 mod use_aws;
 
 pub use use_aws::{UseAwsInput, UseAwsTool, UseAwsToolBuilder};

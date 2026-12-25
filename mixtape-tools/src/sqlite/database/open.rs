@@ -38,24 +38,50 @@ impl Tool for OpenDatabaseTool {
     }
 
     async fn execute(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
-        let result = tokio::task::spawn_blocking(move || {
-            DATABASE_MANAGER.open(&input.db_path, input.create)
-        })
-        .await
-        .map_err(|e| ToolError::Custom(format!("Task join error: {}", e)))?;
-
-        match result {
-            Ok(db_name) => {
-                let response = serde_json::json!({
-                    "status": "success",
-                    "database": db_name,
-                    "message": format!("Database opened successfully: {}", db_name)
-                });
-                Ok(ToolResult::Json(response))
-            }
-            Err(e) => Err(e.into()),
-        }
+        open(input.db_path, input.create).await
     }
+}
+
+/// Input for opening an existing database
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OpenExistingDatabaseInput {
+    /// Path of an existing database file
+    pub db_path: PathBuf,
+}
+
+/// Tool for opening a SQLite database that already exists (SAFE)
+///
+/// This is the variant of [`OpenDatabaseTool`] in
+/// [`read_only_tools()`](crate::sqlite::read_only_tools). It has the same name,
+/// but never creates a file or directory.
+pub struct OpenExistingDatabaseTool;
+
+impl Tool for OpenExistingDatabaseTool {
+    type Input = OpenExistingDatabaseInput;
+
+    fn name(&self) -> &str {
+        "sqlite_open_database"
+    }
+
+    fn description(&self) -> &str {
+        "Open an existing SQLite database file. The database becomes available for subsequent operations."
+    }
+
+    async fn execute(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
+        open(input.db_path, false).await
+    }
+}
+
+async fn open(path: PathBuf, create: bool) -> Result<ToolResult, ToolError> {
+    let db_name = tokio::task::spawn_blocking(move || DATABASE_MANAGER.open(&path, create))
+        .await
+        .map_err(|e| ToolError::Custom(format!("Task join error: {}", e)))??;
+
+    Ok(ToolResult::Json(serde_json::json!({
+        "status": "success",
+        "database": db_name,
+        "message": format!("Database opened successfully: {}", db_name)
+    })))
 }
 
 #[cfg(test)]
@@ -110,5 +136,25 @@ mod tests {
         let tool = OpenDatabaseTool;
         assert_eq!(tool.name(), "sqlite_open_database");
         assert!(!tool.description().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_open_existing_does_not_create() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("new").join("test.db");
+
+        let input = OpenExistingDatabaseInput {
+            db_path: path.clone(),
+        };
+        assert!(OpenExistingDatabaseTool.execute(input).await.is_err());
+        assert!(!path.parent().unwrap().exists());
+
+        let path = dir.path().join("existing.db");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE t (id INTEGER)")
+            .unwrap();
+        let input = OpenExistingDatabaseInput { db_path: path };
+        assert!(OpenExistingDatabaseTool.execute(input).await.is_ok());
     }
 }

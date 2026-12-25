@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use crate::sqlite::error::SqliteToolError;
 use crate::sqlite::manager::with_connection;
-use crate::sqlite::types::{ColumnDefinition, TableInfo, Verbosity};
+use crate::sqlite::types::{quote_identifier, ColumnDefinition, TableInfo, Verbosity};
 
 /// Input for describing a table
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -52,10 +52,10 @@ impl Tool for DescribeTableTool {
                 .map_err(|_| SqliteToolError::TableNotFound(table_name.clone()))?;
 
             // Get column info using PRAGMA
-            let mut stmt = conn.prepare(&format!("PRAGMA table_info('{}')", table_name))?;
+            let mut stmt = conn.prepare("SELECT * FROM pragma_table_info(?)")?;
 
             let columns: Vec<ColumnDefinition> = stmt
-                .query_map([], |row| {
+                .query_map([&table_name], |row| {
                     let pk: i32 = row.get(5)?;
                     let notnull: i32 = row.get(3)?;
                     let default: Option<String> = row.get(4)?;
@@ -74,7 +74,7 @@ impl Tool for DescribeTableTool {
             // Get row count if detailed
             let row_count = if verbosity == Verbosity::Detailed && table_type == "table" {
                 conn.query_row(
-                    &format!("SELECT COUNT(*) FROM \"{}\"", table_name),
+                    &format!("SELECT COUNT(*) FROM {}", quote_identifier(&table_name)),
                     [],
                     |row| row.get(0),
                 )
@@ -421,5 +421,23 @@ mod tests {
             cols.iter().find(|c| c["name"] == "anything").unwrap()["type"],
             ""
         );
+    }
+
+    #[tokio::test]
+    async fn test_describe_table_with_quotes_in_its_name() {
+        let db = TestDatabase::with_schema(r#"CREATE TABLE "a'b""c" (id INTEGER)"#).await;
+
+        let result = DescribeTableTool
+            .execute(DescribeTableInput {
+                table: "a'b\"c".to_string(),
+                db_path: Some(db.key()),
+                verbosity: Verbosity::Detailed,
+            })
+            .await
+            .unwrap();
+
+        let json = crate::sqlite::test_utils::unwrap_json(result);
+        assert_eq!(json["columns"][0]["name"], "id");
+        assert_eq!(json["row_count"], 0);
     }
 }

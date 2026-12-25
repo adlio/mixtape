@@ -4,14 +4,26 @@
 //! permission restrictions configured at tool creation time.
 
 use crate::prelude::*;
-use crate::sqlite::config::SqliteConfig;
+use crate::sqlite::config::{SqliteConfig, TablePermissionMode};
 use crate::sqlite::error::SqliteToolError;
+use crate::sqlite::pragma::Pragma;
 use crate::sqlite::query::{
     BulkInsertInput, BulkInsertTool, ReadQueryInput, ReadQueryTool, SchemaQueryInput,
     SchemaQueryTool, WriteQueryInput, WriteQueryTool,
 };
 use crate::sqlite::sql_parser::extract_table_operations;
 use std::sync::Arc;
+
+/// Whether this is a table of SQLite's own that describes other tables, or holds
+/// samples of their data
+fn is_internal_table(table: &str) -> bool {
+    let name = table
+        .rsplit('.')
+        .next()
+        .unwrap_or(table)
+        .to_ascii_lowercase();
+    name.starts_with("sqlite_") || name.starts_with("pragma_") || name == "dbstat"
+}
 
 /// Whether this is one of the names of SQLite's own schema table
 fn is_schema_table(table: &str) -> bool {
@@ -26,8 +38,42 @@ fn is_schema_table(table: &str) -> bool {
     .any(|schema_table| name.eq_ignore_ascii_case(schema_table))
 }
 
+fn check_read(config: &SqliteConfig, table: &str) -> Result<(), SqliteToolError> {
+    let hides_tables = matches!(
+        config.table_permissions.read,
+        TablePermissionMode::DenyList(_)
+    );
+    if !config.can_read(table) || (hides_tables && is_internal_table(table)) {
+        return Err(SqliteToolError::PermissionDenied {
+            operation: "read".to_string(),
+            table: table.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn check_pragma(config: &SqliteConfig, pragma: &Pragma) -> Result<(), SqliteToolError> {
+    if matches!(config.table_permissions.read, TablePermissionMode::AllowAll)
+        || pragma.reads_setting()
+    {
+        return Ok(());
+    }
+    match pragma.table() {
+        Some(table) => check_read(config, &table),
+        None => Err(SqliteToolError::InvalidQuery(
+            "This pragma is not allowed when read permissions are configured, because it can report on any table".to_string(),
+        )),
+    }
+}
+
 /// Validate query permissions against the configuration
 fn validate_query(config: &SqliteConfig, sql: &str) -> Result<(), SqliteToolError> {
+    // Whether the pragma changes anything is up to the read tool, which is the
+    // only one that runs pragmas
+    if let Some(pragma) = Pragma::parse(sql) {
+        return check_pragma(config, &pragma);
+    }
+
     let ops =
         extract_table_operations(sql).map_err(|e| SqliteToolError::InvalidQuery(e.to_string()))?;
 
@@ -49,12 +95,7 @@ fn validate_query(config: &SqliteConfig, sql: &str) -> Result<(), SqliteToolErro
 
     // Check read permissions
     for table in &ops.read {
-        if !config.can_read(table) {
-            return Err(SqliteToolError::PermissionDenied {
-                operation: "read".to_string(),
-                table: table.clone(),
-            });
-        }
+        check_read(config, table)?;
     }
 
     // Check write permissions
@@ -740,5 +781,81 @@ mod tests {
             assert!(result.is_err(), "{table}: {column}");
             assert_eq!(db.query("SELECT name FROM allowed"), [["Alice"]]);
         }
+    }
+
+    #[tokio::test]
+    async fn test_with_queries_on_allowed_tables() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for config in configs_hiding_restricted(&db) {
+            let tool = ConfiguredReadQueryTool::new(config);
+            let query = "WITH a AS (SELECT name FROM allowed) SELECT * FROM a";
+            tool.execute(ReadQueryInput::new(query)).await.unwrap();
+
+            let query = "WITH a AS (SELECT secret FROM restricted) SELECT * FROM a";
+            assert_denied(tool.execute(ReadQueryInput::new(query)).await, query);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_schema_of_restricted_table_is_hidden() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        for config in configs_hiding_restricted(&db) {
+            let tool = ConfiguredReadQueryTool::new(config);
+            for query in [
+                "SELECT sql FROM sqlite_master",
+                "SELECT sql FROM main.SQLITE_SCHEMA",
+                "SELECT * FROM pragma_table_info('restricted')",
+                "SELECT * FROM dbstat",
+                "PRAGMA table_info(restricted)",
+                "PRAGMA main.table_xinfo('Restricted')",
+                "PRAGMA table_info(/**/restricted)",
+                "PRAGMA table_list",
+                "PRAGMA integrity_check",
+            ] {
+                assert!(
+                    tool.execute(ReadQueryInput::new(query)).await.is_err(),
+                    "{query}"
+                );
+            }
+            for query in [
+                "PRAGMA table_info(allowed)",
+                "PRAGMA index_list('allowed')",
+                "PRAGMA user_version",
+            ] {
+                tool.execute(ReadQueryInput::new(query)).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_allow_list_can_name_an_internal_table() {
+        let db = TestDatabase::with_schema(RESTRICTED_SCHEMA).await;
+        let config = SqliteConfig::builder()
+            .db_path(db.key())
+            .allow_read(["sqlite_schema"])
+            .build()
+            .unwrap();
+        ConfiguredReadQueryTool::new(config)
+            .execute(ReadQueryInput::new("SELECT name FROM sqlite_schema"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_locked_database_is_not_matched_by_file_name() {
+        // Another database with the same file name is open
+        let db = TestDatabase::with_name("locked_by_name.db").await;
+        db.execute("CREATE TABLE t (id INTEGER)");
+        let config = SqliteConfig::builder()
+            .db_path("locked_by_name.db")
+            .build()
+            .unwrap();
+
+        let error = ConfiguredReadQueryTool::new(config)
+            .execute(ReadQueryInput::new("SELECT * FROM t"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Database not found"), "{error}");
     }
 }

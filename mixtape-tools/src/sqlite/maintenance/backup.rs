@@ -19,10 +19,11 @@ pub struct BackupDatabaseInput {
     pub backup_path: Option<PathBuf>,
 }
 
-/// Tool for creating database backups (SAFE)
+/// Tool for creating database backups (DESTRUCTIVE)
 ///
 /// Creates a backup copy of the database. If no backup path is specified,
-/// creates a timestamped backup in the same directory.
+/// creates a timestamped backup in the same directory. The path can be anywhere
+/// the process can write, so this isn't one of the read-only tools.
 pub struct BackupDatabaseTool;
 
 impl Tool for BackupDatabaseTool {
@@ -74,9 +75,7 @@ impl Tool for BackupDatabaseTool {
 
             // Use SQLite's backup API through VACUUM INTO (SQLite 3.27+)
             // This creates a consistent backup even while the database is in use
-            let backup_sql = format!("VACUUM INTO '{}'", dest_path.to_string_lossy());
-
-            conn.execute(&backup_sql, [])
+            conn.execute("VACUUM INTO ?", [dest_path.to_string_lossy()])
                 .map_err(|e| SqliteToolError::QueryError(format!("Backup failed: {}", e)))?;
 
             // Get backup file size
@@ -148,5 +147,25 @@ mod tests {
         let tool = BackupDatabaseTool;
         assert_eq!(tool.name(), "sqlite_backup");
         assert!(!tool.description().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_backup_path_is_not_sql() {
+        let db = TestDatabase::with_schema(
+            "CREATE TABLE users (name TEXT); INSERT INTO users VALUES ('alice');",
+        )
+        .await;
+        let dir = db.path().parent().unwrap().to_path_buf();
+        let name = "it's' || (SELECT name FROM users) || '.db";
+
+        BackupDatabaseTool
+            .execute(BackupDatabaseInput {
+                source_db_path: Some(db.key()),
+                backup_path: Some(dir.join(name)),
+            })
+            .await
+            .unwrap();
+
+        assert!(dir.join(name).exists());
     }
 }

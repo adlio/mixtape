@@ -31,8 +31,8 @@
 //!
 //! | Function | Tools | Use Case |
 //! |----------|-------|----------|
-//! | [`read_only_tools()`] | 9 tools | Database exploration, querying, backups |
-//! | [`mutative_tools()`] | 4 tools | Data modifications |
+//! | [`read_only_tools()`] | 8 tools | Exploring and querying existing databases |
+//! | [`mutative_tools()`] | 5 tools | Data modifications, backups |
 //! | [`transaction_tools()`] | 3 tools | Transaction management |
 //! | [`migration_tools()`] | 7 tools | Schema evolution via stored migrations |
 //! | [`all_tools()`] | 23 tools | Full database management |
@@ -53,7 +53,7 @@
 //! ```
 //!
 //! This includes: open/close/list databases, list/describe tables, SELECT queries,
-//! schema export, and backups.
+//! and schema export. The agent can open only databases that already exist.
 //!
 //! ## Data Entry Agent
 //!
@@ -139,7 +139,8 @@
 //! # Tool Categories
 //!
 //! ## Database Management (Safe)
-//! - `sqlite_open_database` - Open or create a database
+//! - `sqlite_open_database` - Open or create a database. In [`read_only_tools()`], it only opens
+//!   existing ones
 //! - `sqlite_close_database` - Close a database connection
 //! - `sqlite_list_databases` - Discover database files in a directory
 //! - `sqlite_database_info` - Get database metadata and statistics
@@ -161,7 +162,7 @@
 //!
 //! ## Maintenance Operations
 //! - `sqlite_export_schema` - Export schema as SQL or JSON (Safe)
-//! - `sqlite_backup` - Create a database backup (Safe)
+//! - `sqlite_backup` - Create a database backup (Destructive)
 //! - `sqlite_vacuum` - Optimize database storage (Destructive)
 //!
 //! ## Migration Operations
@@ -180,6 +181,7 @@ pub mod error;
 pub mod maintenance;
 pub mod manager;
 pub mod migration;
+mod pragma;
 pub mod query;
 mod sql_parser;
 pub mod table;
@@ -196,7 +198,10 @@ pub use configured::{
     ConfiguredBulkInsertTool, ConfiguredReadQueryTool, ConfiguredSchemaQueryTool,
     ConfiguredWriteQueryTool,
 };
-pub use database::{CloseDatabaseTool, DatabaseInfoTool, ListDatabasesTool, OpenDatabaseTool};
+pub use database::{
+    CloseDatabaseTool, DatabaseInfoTool, ListDatabasesTool, OpenDatabaseTool,
+    OpenExistingDatabaseTool,
+};
 pub use error::SqliteToolError;
 pub use maintenance::{BackupDatabaseTool, ExportSchemaTool, VacuumDatabaseTool};
 pub use manager::{with_connection, DATABASE_MANAGER};
@@ -213,10 +218,12 @@ use mixtape_core::tool::{box_tool, DynTool};
 
 /// Returns all read-only SQLite tools
 ///
-/// These tools cannot modify data or schema - only query and export.
+/// These tools cannot modify data or schema, or create files - only query and
+/// export. They include [`OpenExistingDatabaseTool`], which has the same name as
+/// [`OpenDatabaseTool`], so an agent can have only one of the two.
 pub fn read_only_tools() -> Vec<Box<dyn DynTool>> {
     vec![
-        box_tool(OpenDatabaseTool),
+        box_tool(OpenExistingDatabaseTool),
         box_tool(CloseDatabaseTool),
         box_tool(ListDatabasesTool),
         box_tool(DatabaseInfoTool),
@@ -224,7 +231,6 @@ pub fn read_only_tools() -> Vec<Box<dyn DynTool>> {
         box_tool(DescribeTableTool),
         box_tool(ReadQueryTool),
         box_tool(ExportSchemaTool),
-        box_tool(BackupDatabaseTool),
     ]
 }
 
@@ -235,6 +241,7 @@ pub fn mutative_tools() -> Vec<Box<dyn DynTool>> {
         box_tool(SchemaQueryTool),
         box_tool(BulkInsertTool),
         box_tool(VacuumDatabaseTool),
+        box_tool(BackupDatabaseTool),
     ]
 }
 
@@ -265,7 +272,13 @@ pub fn migration_tools() -> Vec<Box<dyn DynTool>> {
 
 /// Returns all SQLite tools
 pub fn all_tools() -> Vec<Box<dyn DynTool>> {
-    let mut tools = read_only_tools();
+    // The full-access variant replaces the one that can't create databases
+    let mut tools = vec![box_tool(OpenDatabaseTool)];
+    tools.extend(
+        read_only_tools()
+            .into_iter()
+            .filter(|tool| tool.name() != "sqlite_open_database"),
+    );
     tools.extend(mutative_tools());
     tools.extend(transaction_tools());
     tools.extend(migration_tools());
@@ -391,7 +404,7 @@ mod tests {
     #[test]
     fn test_read_only_tools_count_and_names() {
         let tools = read_only_tools();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 8);
 
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"sqlite_open_database"));
@@ -402,19 +415,20 @@ mod tests {
         assert!(names.contains(&"sqlite_describe_table"));
         assert!(names.contains(&"sqlite_read_query"));
         assert!(names.contains(&"sqlite_export_schema"));
-        assert!(names.contains(&"sqlite_backup"));
+        assert!(!names.contains(&"sqlite_backup"));
     }
 
     #[test]
     fn test_mutative_tools_count_and_names() {
         let tools = mutative_tools();
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
 
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert!(names.contains(&"sqlite_write_query"));
         assert!(names.contains(&"sqlite_schema_query"));
         assert!(names.contains(&"sqlite_bulk_insert"));
         assert!(names.contains(&"sqlite_vacuum"));
+        assert!(names.contains(&"sqlite_backup"));
     }
 
     #[test]

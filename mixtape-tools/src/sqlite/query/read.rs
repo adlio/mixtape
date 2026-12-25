@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use crate::sqlite::error::SqliteToolError;
 use crate::sqlite::manager::with_connection;
+use crate::sqlite::pragma::Pragma;
 use crate::sqlite::types::{json_to_sql, QueryResult};
 use rusqlite::types::ValueRef;
 
@@ -93,7 +94,7 @@ impl ReadQueryTool {
         let sql = sql.trim().to_ascii_lowercase();
         let mut words = sql.split_whitespace();
         match words.next() {
-            Some("pragma") => is_inspection_pragma(sql["pragma".len()..].trim()),
+            Some("pragma") => Pragma::parse(&sql).is_some_and(|pragma| pragma.only_reports()),
             Some("explain") => {
                 let mut word = words.next().unwrap_or_default();
                 if word == "query" && words.next() == Some("plan") {
@@ -125,63 +126,6 @@ impl ReadQueryTool {
 
 /// Statements that EXPLAIN is allowed on
 const EXPLAINABLE: [&str; 6] = ["select", "with", "insert", "update", "delete", "replace"];
-
-/// Pragmas that report information about the table, index or limit passed to them
-const INSPECTION_PRAGMAS: [&str; 10] = [
-    "foreign_key_check",
-    "foreign_key_list",
-    "index_info",
-    "index_list",
-    "index_xinfo",
-    "integrity_check",
-    "quick_check",
-    "table_info",
-    "table_list",
-    "table_xinfo",
-];
-
-/// Pragmas that report a setting, but change it when they are given a value
-const SETTING_PRAGMAS: [&str; 27] = [
-    "application_id",
-    "auto_vacuum",
-    "busy_timeout",
-    "cache_size",
-    "collation_list",
-    "compile_options",
-    "data_version",
-    "database_list",
-    "defer_foreign_keys",
-    "encoding",
-    "foreign_keys",
-    "freelist_count",
-    "function_list",
-    "journal_mode",
-    "journal_size_limit",
-    "locking_mode",
-    "max_page_count",
-    "mmap_size",
-    "module_list",
-    "page_count",
-    "page_size",
-    "pragma_list",
-    "schema_version",
-    "secure_delete",
-    "synchronous",
-    "temp_store",
-    "user_version",
-];
-
-/// Check the lowercase text after the PRAGMA keyword, `[schema.]name[(argument)]`.
-fn is_inspection_pragma(pragma: &str) -> bool {
-    let pragma = pragma.trim_end_matches(';').trim_end();
-    let name_end = pragma.find(['(', '=']).unwrap_or(pragma.len());
-    let (name, argument) = pragma.split_at(name_end);
-    let name = match name.split_once('.') {
-        Some((_schema, name)) => name.trim(),
-        None => name.trim(),
-    };
-    INSPECTION_PRAGMAS.contains(&name) || (argument.is_empty() && SETTING_PRAGMAS.contains(&name))
-}
 
 impl Tool for ReadQueryTool {
     type Input = ReadQueryInput;

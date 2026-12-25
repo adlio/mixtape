@@ -117,6 +117,11 @@ pub enum Verbosity {
     Detailed,
 }
 
+/// Quote a name so that nothing in it can be read as SQL
+pub(crate) fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 /// Convert a JSON value to a rusqlite-compatible SQL parameter.
 ///
 /// This handles the conversion from serde_json values to types that rusqlite

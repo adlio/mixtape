@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bedrock validation covers every catalogued Claude model. It now allows adaptive thinking and effort on Opus 4.8, `xhigh` and `max` effort on every model that has them, and JSON schema output on every Claude model whose card lists it. It rejects sampling parameters and assistant prefill on the models that no longer take them, and `xhigh` effort on Opus 4.6.
 - **Breaking:** `MixtapeRouter::new` takes a function that creates an agent, and calls it once for each `thread_id`. `MixtapeRouter::from_arc` is removed. The server keeps up to 1,000 threads; change that with `max_threads`. A second message to a thread that is still running gets status 409.
 - **Breaking:** interrupt responses need the `thread_id` of the run. `tool_name` and `params_hash` are no longer read, because the server uses the pending call's own values. `ServerError` has new `Conflict` and `Unavailable` variants.
+- **Breaking:** `sqlite::read_only_tools()` can no longer create files. Its `sqlite_open_database` opens only existing databases, and `sqlite_backup` moved to `mutative_tools()`. `all_tools()` still has both.
+- **Breaking:** SQLite tools match a database name against whole parts of a path, and refuse a name that fits more than one open database.
 - The default output limit is 32,000 tokens, or the model's own limit if that is lower, up from 4,096. Bedrock reserves this amount from your token quota when a request starts, so accounts with a low quota may want to set `with_max_tokens`.
 - Kimi K3 accepts all six documented reasoning effort levels.
 
@@ -54,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tool parameter previews and `/history` no longer panic when they shorten text in the middle of a multi-byte character.
 - New Anthropic stop reasons, including `model_context_window_exceeded` and `schema_enforcement_failed`, no longer fail the whole response.
 - The fetch tool's `start_index` and `max_length` count characters, as documented. They counted bytes, and a cut in the middle of a character was a panic. It also reads `robots.txt` from the port in the URL.
+- SQLite queries that use `WITH` work when only some tables may be read. The names they define were treated as tables and refused.
+- A failed `sqlite_bulk_insert` undoes the batch that failed. It used to leave a transaction open, which made later inserts fail. It also works inside an open transaction now.
+- `PRAGMA table_info(users)` and similar pragmas work on SQLite tools with a configuration, which refused them unless the name was quoted.
+- Invalid SQL such as `SELECT a MATCH` returns an error instead of a panic.
 - Claude Opus 4.1 defaults to the US inference profile, the only one Bedrock offers for it.
 - `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
 
@@ -69,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Table permissions on the SQLite tools could be bypassed. A restricted table is now found wherever a statement uses it, including subqueries in the `SELECT` list and `ORDER BY`, and however its name is written (`Secrets`, `"secrets"`, `main.secrets`). Bulk insert no longer runs SQL placed in a table or column name.
 - **Breaking:** The configured SQLite schema tool checks table permissions, which it ignored before. Creating, altering or dropping a table, view, index or trigger needs write permission, and copying or renaming a table also needs read permission. While any table is restricted, `CREATE VIRTUAL TABLE`, `DROP INDEX` and `DROP TRIGGER` are refused.
 - `sqlite_read_query` rejects every statement that would modify the database. It used to run `WITH ... DELETE`, `UPDATE` and `INSERT`, and pragmas that change the database or the connection, such as `PRAGMA user_version = 3` and `PRAGMA foreign_keys = OFF`. Only pragmas that report information are allowed now.
+- `sqlite_backup` no longer runs SQL placed in the backup path.
+- SQLite tools locked to a database such as `app.db` can no longer use another open database whose name ends the same way, such as `other_app.db`.
+- When some SQLite tables may not be read, their columns are hidden too. `sqlite_schema`, other internal tables, and pragmas that report on every table are refused, unless an allow list names the table.
 - The file tools no longer create, overwrite or move files outside their base directory. `validate_path` accepted `..` after a directory that did not exist, and symlinks whose target did not exist; it now rejects both. 0.6.0 and earlier are affected.
 - `mixtape-server` gives each thread its own agent. Before, all clients shared one conversation, saw each other's events and tool output, and could approve each other's tool calls. An approval for one tool could also be stored for another. The endpoints still have no authentication, which the docs now say, and the example listens only on localhost.
 

@@ -13,7 +13,7 @@
 use crate::sqlite::error::SqliteToolError;
 use lazy_static::lazy_static;
 use mixtape_core::ToolError;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
@@ -55,6 +55,8 @@ where
     .map_err(|e| e.into())
 }
 
+type Connections = HashMap<String, Arc<Mutex<Connection>>>;
+
 /// Manages SQLite database connections
 ///
 /// Supports multiple simultaneous database connections, each identified
@@ -66,7 +68,7 @@ where
 /// - The global `DATABASE_MANAGER` is shared; use `close_all()` for cleanup
 pub struct DatabaseManager {
     /// Open database connections keyed by normalized path
-    connections: RwLock<HashMap<String, Arc<Mutex<Connection>>>>,
+    connections: RwLock<Connections>,
 
     /// The default database to use when none is specified
     default_db: RwLock<Option<String>>,
@@ -129,20 +131,30 @@ impl DatabaseManager {
         }
 
         // Open the connection
-        let conn = Connection::open(path).map_err(|e| SqliteToolError::ConnectionFailed {
-            path: path.to_path_buf(),
-            message: e.to_string(),
+        let flags = if create {
+            OpenFlags::default()
+        } else {
+            // Without URI support, the path can't ask for a new file either
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        };
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| {
+            SqliteToolError::ConnectionFailed {
+                path: path.to_path_buf(),
+                message: e.to_string(),
+            }
         })?;
 
         // Enable foreign keys by default
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
 
-        let conn = Arc::new(Mutex::new(conn));
-
-        // Store the connection
+        // Store the connection. A new file has a canonical path only now that it
+        // exists.
+        let key = Self::normalize_path(path);
         {
             let mut connections = self.connections.write().unwrap();
-            connections.insert(key.clone(), conn);
+            connections
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(conn)));
         }
 
         // Set as default if first database
@@ -159,22 +171,43 @@ impl DatabaseManager {
         }
     }
 
+    /// Finds the open databases that a name can refer to.
+    ///
+    /// A path to an open database always means that database. Otherwise a name
+    /// matches whole trailing parts of a path, so `app.db` and `data/app.db` match
+    /// `/srv/data/app.db`, but not `/srv/data/other_app.db`.
+    fn matching_keys(connections: &Connections, name: &str) -> Vec<String> {
+        for key in [name.to_string(), Self::normalize_path(Path::new(name))] {
+            if connections.contains_key(&key) {
+                return vec![key];
+            }
+        }
+        if name.is_empty() {
+            return Vec::new();
+        }
+        connections
+            .keys()
+            .filter(|key| Path::new(key).ends_with(name))
+            .cloned()
+            .collect()
+    }
+
+    /// Finds the one open database that a name refers to
+    fn resolve(connections: &Connections, name: &str) -> Result<String, SqliteToolError> {
+        let mut keys = Self::matching_keys(connections, name);
+        match keys.len() {
+            0 => Err(SqliteToolError::DatabaseNotFound(name.to_string())),
+            1 => Ok(keys.remove(0)),
+            _ => Err(SqliteToolError::DatabaseNotFound(format!(
+                "{name} matches more than one open database, so use its full path"
+            ))),
+        }
+    }
+
     /// Closes a database connection
     pub fn close(&self, name: &str) -> Result<(), SqliteToolError> {
         let mut connections = self.connections.write().unwrap();
-
-        // Try to find by exact key or by filename
-        let key = if connections.contains_key(name) {
-            name.to_string()
-        } else {
-            // Search for matching filename
-            connections
-                .keys()
-                .find(|k| k.ends_with(name) || Path::new(k).file_name().is_some_and(|f| f == name))
-                .cloned()
-                .ok_or_else(|| SqliteToolError::DatabaseNotFound(name.to_string()))?
-        };
-
+        let key = Self::resolve(&connections, name)?;
         connections.remove(&key);
 
         // Clear default if it was this database
@@ -192,21 +225,7 @@ impl DatabaseManager {
         let connections = self.connections.read().unwrap();
 
         let key = match name {
-            Some(n) => {
-                // Try exact match first
-                if connections.contains_key(n) {
-                    n.to_string()
-                } else {
-                    // Search for matching filename
-                    connections
-                        .keys()
-                        .find(|k| {
-                            k.ends_with(n) || Path::new(k).file_name().is_some_and(|f| f == n)
-                        })
-                        .cloned()
-                        .ok_or_else(|| SqliteToolError::DatabaseNotFound(n.to_string()))?
-                }
-            }
+            Some(name) => Self::resolve(&connections, name)?,
             None => {
                 let default = self.default_db.read().unwrap();
                 default.clone().ok_or(SqliteToolError::NoDefaultDatabase)?
@@ -222,17 +241,7 @@ impl DatabaseManager {
     /// Sets the default database (thread-local)
     pub fn set_default(&self, name: &str) -> Result<(), SqliteToolError> {
         let connections = self.connections.read().unwrap();
-
-        // Verify the database exists
-        let key = if connections.contains_key(name) {
-            name.to_string()
-        } else {
-            connections
-                .keys()
-                .find(|k| k.ends_with(name) || Path::new(k).file_name().is_some_and(|f| f == name))
-                .cloned()
-                .ok_or_else(|| SqliteToolError::DatabaseNotFound(name.to_string()))?
-        };
+        let key = Self::resolve(&connections, name)?;
 
         let mut default = self.default_db.write().unwrap();
         *default = Some(key);
@@ -253,10 +262,7 @@ impl DatabaseManager {
     /// Checks if a database is open
     pub fn is_open(&self, name: &str) -> bool {
         let connections = self.connections.read().unwrap();
-        connections.contains_key(name)
-            || connections
-                .keys()
-                .any(|k| k.ends_with(name) || Path::new(k).file_name().is_some_and(|f| f == name))
+        !Self::matching_keys(&connections, name).is_empty()
     }
 
     /// Closes all database connections and clears the default
@@ -390,5 +396,52 @@ mod tests {
 
         assert_eq!(manager.list_open().len(), 0);
         assert!(manager.get_default().is_none());
+    }
+
+    #[test]
+    fn test_names_match_whole_path_parts() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let manager = DatabaseManager::new();
+        let other = manager
+            .open(&dir.path().join("other_app.db"), true)
+            .unwrap();
+
+        assert!(!manager.is_open("app.db"));
+        assert!(manager.get(Some("app.db")).is_err());
+        assert!(manager.get(Some("")).is_err());
+        assert!(manager.close("app.db").is_err());
+        assert!(manager.set_default("app.db").is_err());
+
+        assert!(manager.get(Some("other_app.db")).is_ok());
+        assert!(manager.get(Some(&other)).is_ok());
+    }
+
+    #[test]
+    fn test_ambiguous_name_is_refused() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let manager = DatabaseManager::new();
+        let first = manager.open(&dir.path().join("a/app.db"), true).unwrap();
+        manager.open(&dir.path().join("b/app.db"), true).unwrap();
+
+        let error = manager.close("app.db").unwrap_err().to_string();
+        assert!(error.contains("full path"), "{error}");
+        assert!(manager.is_open("app.db"));
+
+        manager.close("a/app.db").unwrap();
+        assert!(!manager.is_open(&first));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_new_database_has_one_key() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+
+        let manager = DatabaseManager::new();
+        let created = manager.open(&dir.path().join("link/app.db"), true).unwrap();
+        let reopened = manager.open(&dir.path().join("real/app.db"), true).unwrap();
+        assert_eq!(created, reopened);
+        assert_eq!(manager.list_open().len(), 1);
     }
 }

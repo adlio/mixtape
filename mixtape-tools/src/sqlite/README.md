@@ -27,10 +27,11 @@ let agent = Agent::builder()
 
 | Function | Count | Description |
 |----------|-------|-------------|
-| `read_only_tools()` | 9 | Read-only operations - exploration, queries, backups |
-| `destructive_tools()` | 7 | Write operations - schema changes, data modifications |
+| `read_only_tools()` | 8 | Exploring and querying existing databases |
+| `mutative_tools()` | 5 | Write operations - schema changes, data modifications, backups |
 | `transaction_tools()` | 3 | Transaction management |
-| `all_tools()` | 19 | Everything |
+| `migration_tools()` | 7 | Schema migrations stored in the database |
+| `all_tools()` | 23 | Everything |
 
 ## Common Patterns
 
@@ -42,7 +43,7 @@ For agents that should only query databases:
 .add_tools(sqlite::read_only_tools())
 ```
 
-Includes: open/close databases, list/describe tables, SELECT queries, export schema, backups.
+Includes: open/close databases, list/describe tables, SELECT queries, export schema. The agent can open only databases that already exist.
 
 ### Data Entry
 
@@ -77,7 +78,7 @@ use mixtape_tools::sqlite::{self, *};
 
 | Tool | Description |
 |------|-------------|
-| `sqlite_open_database` | Open or create a database |
+| `sqlite_open_database` | Open a database, or create one with `all_tools()` |
 | `sqlite_close_database` | Close a database connection |
 | `sqlite_list_databases` | Discover database files |
 | `sqlite_database_info` | Get database metadata |
@@ -85,7 +86,6 @@ use mixtape_tools::sqlite::{self, *};
 | `sqlite_describe_table` | Get table schema |
 | `sqlite_read_query` | SELECT/PRAGMA/EXPLAIN queries |
 | `sqlite_export_schema` | Export schema as SQL or JSON |
-| `sqlite_backup` | Create database backup |
 
 ### Destructive (Write/Modify)
 
@@ -98,6 +98,7 @@ use mixtape_tools::sqlite::{self, *};
 | `sqlite_bulk_insert` | Batch insert records |
 | `sqlite_import_schema` | Import and execute schema |
 | `sqlite_vacuum` | Optimize database storage |
+| `sqlite_backup` | Create database backup |
 
 ### Transaction Management
 

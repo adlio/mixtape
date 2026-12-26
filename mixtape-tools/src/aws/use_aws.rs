@@ -1,7 +1,9 @@
 //! AWS service integration tool for dynamic API calls.
 //!
 //! This module provides a universal interface to AWS services, allowing agents to
-//! invoke any AWS API operation dynamically using SigV4 signing.
+//! invoke AWS API operations dynamically using SigV4 signing. It supports services with JSON
+//! or Query APIs, such as DynamoDB, SQS, STS and IAM. It does not support services with REST
+//! APIs, such as S3 and Lambda, or EC2.
 //!
 //! # Examples
 //!
@@ -66,6 +68,7 @@
 //! }
 //! ```
 
+use super::protocol::{endpoint, payload};
 use crate::prelude::*;
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::ProvideCredentials;
@@ -87,7 +90,7 @@ use std::time::{Duration, SystemTime};
 ///
 /// # Required Fields
 ///
-/// - `service_name`: AWS service (e.g., "sts", "dynamodb", "lambda")
+/// - `service_name`: AWS service (e.g., "sts", "dynamodb", "logs")
 /// - `operation_name`: API operation in PascalCase (e.g., "GetCallerIdentity")
 /// - `region`: AWS region (e.g., "us-east-1")
 /// - `label`: Human-readable description for logging
@@ -100,16 +103,16 @@ use std::time::{Duration, SystemTime};
 /// with [`UseAwsToolBuilder::profile`].
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UseAwsInput {
-    /// The AWS service name (e.g., "sts", "s3", "dynamodb", "lambda", "ec2").
-    /// Use lowercase service names as they appear in AWS endpoint URLs.
+    /// The AWS service name (e.g., "sts", "dynamodb", "sqs", "logs", "iam").
+    /// Services with REST APIs, such as "s3" and "lambda", and "ec2" are not supported.
     pub service_name: String,
 
-    /// The API operation to perform (e.g., "GetCallerIdentity", "ListBuckets").
+    /// The API operation to perform (e.g., "GetCallerIdentity", "ListTables").
     /// Use PascalCase as they appear in AWS API documentation.
     pub operation_name: String,
 
     /// Parameters for the operation as a JSON object.
-    /// These are passed as the request body for JSON-based APIs.
+    /// Use the names and structure from the AWS API documentation, with nested lists and objects.
     #[serde(default = "default_parameters")]
     pub parameters: serde_json::Value,
 
@@ -129,9 +132,9 @@ fn default_parameters() -> serde_json::Value {
 /// Tool for making AWS API calls using SigV4 signing.
 ///
 /// This tool provides a universal interface to AWS services, allowing agents to
-/// invoke any AWS API operation dynamically. It supports:
+/// invoke AWS API operations dynamically. It supports:
 ///
-/// - All AWS services accessible via JSON-based APIs
+/// - Services with JSON or Query APIs, but not REST APIs, such as S3 and Lambda, or EC2
 /// - Multiple credential sources (environment, profiles, IAM roles, SSO)
 /// - SigV4 request signing for authentication
 /// - Automatic region-specific endpoint resolution
@@ -154,7 +157,7 @@ fn default_parameters() -> serde_json::Value {
 pub struct UseAwsTool {
     client: Client,
     credentials_provider: Arc<dyn ProvideCredentials>,
-    service_targets: HashMap<String, String>,
+    custom_service_targets: HashMap<String, String>,
     #[allow(dead_code)] // Stored for potential future use (e.g., per-request timeout override)
     timeout: Duration,
 }
@@ -172,7 +175,7 @@ pub struct UseAwsTool {
 ///     let tool = UseAwsTool::builder()
 ///         .profile("my-profile")
 ///         .timeout(Duration::from_secs(120))
-///         .with_service_target("custom-service", "CustomService_20240101")
+///         .with_service_target("acm", "CertificateManager")
 ///         .build()
 ///         .await?;
 ///     Ok(())
@@ -206,7 +209,7 @@ impl UseAwsToolBuilder {
     /// Add a custom service target prefix for the x-amz-target header.
     ///
     /// This is useful for services not in the default mapping or for
-    /// using different API versions.
+    /// using different API versions. The service must have a JSON API.
     pub fn with_service_target(
         mut self,
         service_name: impl Into<String>,
@@ -263,16 +266,10 @@ impl UseAwsToolBuilder {
             .build()
             .map_err(|e| ToolError::from(format!("Failed to create HTTP client: {}", e)))?;
 
-        // Merge default service targets with custom ones
-        let mut service_targets = default_service_targets();
-        for (k, v) in self.custom_service_targets {
-            service_targets.insert(k, v);
-        }
-
         Ok(UseAwsTool {
             client,
             credentials_provider,
-            service_targets,
+            custom_service_targets: self.custom_service_targets,
             timeout,
         })
     }
@@ -303,14 +300,6 @@ impl UseAwsTool {
     pub fn builder() -> UseAwsToolBuilder {
         UseAwsToolBuilder::default()
     }
-
-    /// Get the service target prefix for a service.
-    fn get_service_target(&self, service_name: &str) -> String {
-        self.service_targets
-            .get(service_name)
-            .cloned()
-            .unwrap_or_else(|| service_name.to_string())
-    }
 }
 
 // ============================================================================
@@ -326,8 +315,10 @@ impl Tool for UseAwsTool {
 
     fn description(&self) -> &str {
         "Make AWS API calls using service and operation names. \
-         Supports all AWS services with JSON-based APIs. \
-         Use PascalCase operation names (e.g., 'ListBuckets', 'GetCallerIdentity')."
+         Supports services with JSON or Query APIs, such as dynamodb, sqs, sns, sts, iam, \
+         cloudformation, cloudwatch, logs, ecs, ssm and secretsmanager. \
+         Does not support s3, lambda, ec2 or other services with REST APIs. \
+         Use PascalCase operation names (e.g., 'ListTables', 'GetCallerIdentity')."
     }
 
     async fn execute(&self, input: Self::Input) -> Result<ToolResult, ToolError> {
@@ -515,7 +506,14 @@ impl UseAwsTool {
         parameters: &serde_json::Value,
         region: &str,
     ) -> Result<reqwest::Request, ToolError> {
-        let endpoint = get_endpoint(service_name, region);
+        let payload = payload(
+            service_name,
+            operation_name,
+            parameters,
+            &self.custom_service_targets,
+        )
+        .map_err(ToolError::from)?;
+        let endpoint = endpoint(service_name, region);
 
         let credentials = self
             .credentials_provider
@@ -523,17 +521,7 @@ impl UseAwsTool {
             .await
             .map_err(|e| ToolError::from(format!("Failed to get AWS credentials: {}", e)))?;
 
-        let body = serde_json::to_string(parameters)
-            .map_err(|e| ToolError::from(format!("Failed to serialize parameters: {}", e)))?;
-
-        let content_type = "application/x-amz-json-1.1; charset=utf-8";
-        let target_header = format!(
-            "{}.{}",
-            self.get_service_target(service_name),
-            operation_name
-        );
-
-        let url = url::Url::parse(&endpoint)
+        let url = url::Url::parse(&endpoint.url)
             .map_err(|e| ToolError::from(format!("Invalid endpoint URL: {}", e)))?;
         let host = url
             .host_str()
@@ -541,14 +529,17 @@ impl UseAwsTool {
 
         let mut builder = http::Request::builder()
             .method(Method::POST)
-            .uri(&endpoint)
+            .uri(&endpoint.url)
             .header(HOST, host)
-            .header(CONTENT_TYPE, HeaderValue::from_static(content_type))
-            .header(
+            .header(CONTENT_TYPE, HeaderValue::from_static(payload.content_type));
+
+        if let Some(target) = &payload.target {
+            builder = builder.header(
                 "x-amz-target",
-                HeaderValue::from_str(&target_header)
+                HeaderValue::from_str(target)
                     .map_err(|e| ToolError::from(format!("Invalid target header: {}", e)))?,
             );
+        }
 
         if let Some(token) = credentials.session_token() {
             builder = builder.header(
@@ -559,15 +550,15 @@ impl UseAwsTool {
         }
 
         let http_request = builder
-            .body(body.clone())
+            .body(())
             .map_err(|e| ToolError::from(format!("Failed to build request: {}", e)))?;
 
         let signing_settings = SigningSettings::default();
         let identity = credentials.into();
         let signing_params = v4::SigningParams::builder()
             .identity(&identity)
-            .region(region)
-            .name(service_name)
+            .region(endpoint.signing_region)
+            .name(endpoint.signing_name)
             .time(SystemTime::now())
             .settings(signing_settings)
             .build()
@@ -580,7 +571,7 @@ impl UseAwsTool {
                 .headers()
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or(""))),
-            SignableBody::Bytes(body.as_bytes()),
+            SignableBody::Bytes(payload.body.as_bytes()),
         )
         .map_err(|e| ToolError::from(format!("Failed to create signable request: {}", e)))?;
 
@@ -588,7 +579,7 @@ impl UseAwsTool {
             .map_err(|e| ToolError::from(format!("Failed to sign request: {}", e)))?
             .into_parts();
 
-        let mut req_builder = self.client.post(&endpoint).body(body);
+        let mut req_builder = self.client.post(&endpoint.url).body(payload.body);
 
         for (name, value) in http_request.headers() {
             if let Ok(v) = value.to_str() {
@@ -616,12 +607,12 @@ impl UseAwsTool {
 fn validate_input(input: &UseAwsInput) -> Result<(), ToolError> {
     if input.service_name.is_empty() {
         return Err(ToolError::from(
-            "service_name cannot be empty. Use lowercase AWS service names like 'sts', 'dynamodb', 's3'.",
+            "service_name cannot be empty. Use lowercase AWS service names like 'sts', 'dynamodb', 'sqs'.",
         ));
     }
     if input.operation_name.is_empty() {
         return Err(ToolError::from(
-            "operation_name cannot be empty. Use PascalCase operation names like 'GetCallerIdentity', 'ListBuckets'.",
+            "operation_name cannot be empty. Use PascalCase operation names like 'GetCallerIdentity', 'ListTables'.",
         ));
     }
     if input.region.is_empty() {
@@ -650,7 +641,7 @@ fn validate_input(input: &UseAwsInput) -> Result<(), ToolError> {
         .all(|c| c.is_ascii_alphanumeric())
     {
         return Err(ToolError::from(format!(
-            "Invalid operation_name '{}'. Use PascalCase operation names like 'GetCallerIdentity', 'ListBuckets'.",
+            "Invalid operation_name '{}'. Use PascalCase operation names like 'GetCallerIdentity', 'ListTables'.",
             input.operation_name.escape_debug()
         )));
     }
@@ -769,73 +760,6 @@ fn is_mutative_operation(operation_name: &str) -> bool {
     MUTATIVE_OPERATIONS
         .iter()
         .any(|prefix| operation_name.starts_with(prefix))
-}
-
-/// Get the AWS endpoint URL for a service and region.
-fn get_endpoint(service_name: &str, region: &str) -> String {
-    match service_name {
-        "iam" => "https://iam.amazonaws.com".to_string(),
-        "sts" if region == "us-east-1" => "https://sts.amazonaws.com".to_string(),
-        "sts" => format!("https://sts.{}.amazonaws.com", region),
-        "route53" | "cloudfront" => format!("https://{}.amazonaws.com", service_name),
-        "s3" => format!("https://s3.{}.amazonaws.com", region),
-        _ => format!("https://{}.{}.amazonaws.com", service_name, region),
-    }
-}
-
-/// Default service target prefixes for the x-amz-target header.
-fn default_service_targets() -> HashMap<String, String> {
-    let mut targets = HashMap::new();
-    targets.insert("dynamodb".into(), "DynamoDB_20120810".into());
-    targets.insert("kinesis".into(), "Kinesis_20131202".into());
-    targets.insert("logs".into(), "Logs_20140328".into());
-    targets.insert("events".into(), "AWSEvents".into());
-    targets.insert("lambda".into(), "AWSLambda".into());
-    targets.insert("sts".into(), "AWSSecurityTokenServiceV20110615".into());
-    targets.insert("sqs".into(), "AmazonSQS".into());
-    targets.insert("sns".into(), "AmazonSimpleNotificationService".into());
-    targets.insert("secretsmanager".into(), "secretsmanager".into());
-    targets.insert("ssm".into(), "AmazonSSM".into());
-    targets.insert("kms".into(), "TrentService".into());
-    targets.insert("iam".into(), "IAMService".into());
-    targets.insert(
-        "cognito-idp".into(),
-        "AWSCognitoIdentityProviderService".into(),
-    );
-    targets.insert(
-        "cognito-identity".into(),
-        "AWSCognitoIdentityService".into(),
-    );
-    targets.insert("cloudwatch".into(), "GraniteServiceVersion20100801".into());
-    targets.insert(
-        "application-autoscaling".into(),
-        "AnyScaleFrontendService".into(),
-    );
-    targets.insert("elasticache".into(), "AmazonElastiCacheV9".into());
-    targets.insert("ecr".into(), "AmazonEC2ContainerRegistry_V20150921".into());
-    targets.insert("ecs".into(), "AmazonEC2ContainerServiceV20141113".into());
-    targets.insert("cloudformation".into(), "CloudFormation".into());
-    targets.insert("codepipeline".into(), "CodePipeline_20150709".into());
-    targets.insert("codebuild".into(), "CodeBuild_20161006".into());
-    targets.insert("codecommit".into(), "CodeCommit_20150413".into());
-    targets.insert("codedeploy".into(), "CodeDeploy_20141006".into());
-    targets.insert("stepfunctions".into(), "AWSStepFunctions".into());
-    targets.insert("glue".into(), "AWSGlue".into());
-    targets.insert("athena".into(), "AmazonAthena".into());
-    targets.insert("redshift-data".into(), "RedshiftData".into());
-    targets.insert("bedrock".into(), "AmazonBedrock".into());
-    targets.insert("bedrock-runtime".into(), "AmazonBedrockRuntime".into());
-    targets.insert("sagemaker".into(), "SageMaker".into());
-    targets.insert("rekognition".into(), "RekognitionService".into());
-    targets.insert("textract".into(), "Textract".into());
-    targets.insert("comprehend".into(), "Comprehend_20171127".into());
-    targets.insert(
-        "translate".into(),
-        "AWSShineFrontendService_20170701".into(),
-    );
-    targets.insert("polly".into(), "Parrot_v1".into());
-    targets.insert("transcribe".into(), "Transcribe".into());
-    targets
 }
 
 /// Parse output header into metadata fields and content.
@@ -1026,7 +950,7 @@ mod tests {
         ] {
             assert!(validate("cognito-idp", "ListUsers", region).is_ok());
         }
-        for service in default_service_targets().keys() {
+        for service in super::super::protocol::supported_services() {
             assert!(validate(service, "List", "us-east-1").is_ok(), "{service}");
         }
     }
@@ -1071,62 +995,98 @@ mod tests {
         assert!(!is_mutative_operation("Query"));
     }
 
-    // ==================== Endpoint generation ====================
+    // ==================== Signed requests ====================
 
-    #[test]
-    fn test_get_endpoint_standard_service() {
-        let endpoint = get_endpoint("dynamodb", "us-east-1");
-        assert_eq!(endpoint, "https://dynamodb.us-east-1.amazonaws.com");
+    async fn signed_request(service: &str, operation: &str, region: &str) -> reqwest::Request {
+        let credentials = aws_credential_types::Credentials::new(
+            "AKIDEXAMPLE",
+            "secret",
+            Some("token".into()),
+            None,
+            "test",
+        );
+        let tool = UseAwsTool::builder()
+            .credentials_provider(Arc::new(credentials))
+            .build()
+            .await
+            .unwrap();
+        tool.build_signed_request(service, operation, &serde_json::json!({}), region)
+            .await
+            .unwrap()
     }
 
-    #[test]
-    fn test_get_endpoint_sts_us_east_1() {
-        let endpoint = get_endpoint("sts", "us-east-1");
-        assert_eq!(endpoint, "https://sts.amazonaws.com");
+    fn header<'a>(request: &'a reqwest::Request, name: &str) -> &'a str {
+        request.headers()[name].to_str().unwrap()
     }
 
-    #[test]
-    fn test_get_endpoint_sts_other_region() {
-        let endpoint = get_endpoint("sts", "us-west-2");
-        assert_eq!(endpoint, "https://sts.us-west-2.amazonaws.com");
-    }
+    #[tokio::test]
+    async fn test_json_request_is_signed_with_its_target() {
+        let request = signed_request("stepfunctions", "ListStateMachines", "us-west-2").await;
 
-    #[test]
-    fn test_get_endpoint_iam() {
-        let endpoint = get_endpoint("iam", "us-east-1");
-        assert_eq!(endpoint, "https://iam.amazonaws.com");
-    }
-
-    #[test]
-    fn test_get_endpoint_s3() {
-        let endpoint = get_endpoint("s3", "us-west-2");
-        assert_eq!(endpoint, "https://s3.us-west-2.amazonaws.com");
-    }
-
-    // ==================== Service target prefix ====================
-
-    #[test]
-    fn test_default_service_targets_contains_dynamodb() {
-        let targets = default_service_targets();
         assert_eq!(
-            targets.get("dynamodb"),
-            Some(&"DynamoDB_20120810".to_string())
+            request.url().host_str(),
+            Some("states.us-west-2.amazonaws.com")
+        );
+        assert_eq!(
+            header(&request, "x-amz-target"),
+            "AWSStepFunctions.ListStateMachines"
+        );
+        assert_eq!(header(&request, "x-amz-security-token"), "token");
+        let authorization = header(&request, "authorization");
+        assert!(
+            authorization.contains("/us-west-2/states/aws4_request"),
+            "{authorization}"
+        );
+        assert!(authorization.contains("x-amz-target"), "{authorization}");
+    }
+
+    #[tokio::test]
+    async fn test_query_request_has_no_target() {
+        let request = signed_request("iam", "ListUsers", "eu-west-1").await;
+
+        assert!(!request.headers().contains_key("x-amz-target"));
+        assert_eq!(
+            request.body().unwrap().as_bytes().unwrap(),
+            b"Action=ListUsers&Version=2010-05-08"
+        );
+        let authorization = header(&request, "authorization");
+        assert!(
+            authorization.contains("/us-east-1/iam/aws4_request"),
+            "{authorization}"
         );
     }
 
-    #[test]
-    fn test_default_service_targets_contains_sts() {
-        let targets = default_service_targets();
-        assert_eq!(
-            targets.get("sts"),
-            Some(&"AWSSecurityTokenServiceV20110615".to_string())
-        );
-    }
-
-    #[test]
-    fn test_default_service_targets_contains_lambda() {
-        let targets = default_service_targets();
-        assert_eq!(targets.get("lambda"), Some(&"AWSLambda".to_string()));
+    #[tokio::test]
+    async fn test_unsupported_service_is_refused_before_loading_credentials() {
+        #[derive(Debug)]
+        struct NoCredentials;
+        impl ProvideCredentials for NoCredentials {
+            fn provide_credentials<'a>(
+                &'a self,
+            ) -> aws_credential_types::provider::future::ProvideCredentials<'a>
+            where
+                Self: 'a,
+            {
+                panic!("credentials were requested")
+            }
+        }
+        let tool = UseAwsTool::builder()
+            .credentials_provider(Arc::new(NoCredentials))
+            .build()
+            .await
+            .unwrap();
+        let error = tool
+            .execute(UseAwsInput {
+                service_name: "s3".into(),
+                operation_name: "ListBuckets".into(),
+                parameters: serde_json::json!({}),
+                region: "us-east-1".into(),
+                label: None,
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("'s3'"), "{error}");
     }
 
     // ==================== Header parsing ====================

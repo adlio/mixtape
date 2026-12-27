@@ -108,6 +108,7 @@ This release fixes security problems that are present in 0.6.0 and earlier, so w
 - SQLite queries that use `WITH` work when only some tables may be read. The names they define were treated as tables and refused.
 - A failed `sqlite_bulk_insert` undoes the batch that failed. It used to leave a transaction open, which made later inserts fail. It also works inside an open transaction now.
 - `PRAGMA table_info(users)` and similar pragmas work on SQLite tools with a configuration, which refused them unless the name was quoted.
+- The AWS tool can call DynamoDB, SQS, SNS, STS, IAM, CloudFormation, CloudWatch and Step Functions. It sent every service the same request format, which these reject. For services with REST APIs, such as S3 and Lambda, and for EC2, it now returns an error that lists the supported services. Before, those calls failed or returned a web page.
 - Invalid SQL such as `SELECT a MATCH` returns an error instead of a panic.
 - Claude Opus 4.1 defaults to the US inference profile, the only one Bedrock offers for it.
 - `mixtape-tools` builds again in new projects. Its open-ended `rusqlite` and `sqlparser` requirements accepted later releases with breaking API changes; they are now limited to `0.44` and `0.61`.
@@ -115,7 +116,7 @@ This release fixes security problems that are present in 0.6.0 and earlier, so w
 ### Verification limits
 
 - The models added in this release, including Gemma 4 on Bedrock's Mantle endpoint, were not tested with live requests. Their IDs, limits and request formats come from the providers' documentation.
-- The changes to the AWS tool were tested without calling AWS.
+- The AWS tool was tested against every service it supports with invalid credentials only. Each service recognized the request and rejected the credentials.
 
 ## [0.6.0] - 2026-11-04
 

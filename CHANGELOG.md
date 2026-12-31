@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The process tools could report a process as completed while leaving out the end of its output. They now wait up to a second for the rest of the output of a process that has ended.
+
 ## [0.7.0] - 2026-12-25
 
 This release fixes security problems that are present in 0.6.0 and earlier, so we recommend that everyone upgrades. Several fixes change defaults or public types. Read "Breaking changes" first: some of them change what an application does without a compiler error.

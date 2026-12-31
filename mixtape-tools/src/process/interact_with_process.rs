@@ -184,8 +184,9 @@ impl Tool for InteractWithProcessTool {
         }
 
         let manager = SESSION_MANAGER.lock().await;
-        let output = manager.read_output(input.pid, false).await?;
+        // Status first: once it says that the process has ended, the output is complete
         let status = manager.check_status(input.pid).await?;
+        let output = manager.read_output(input.pid, false).await?;
 
         let content = format!(
             "Sent to process {}: {}\nStatus: {:?} ({})\n\nResponse ({} lines):\n{}",

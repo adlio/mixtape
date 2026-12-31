@@ -7,6 +7,7 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 lazy_static::lazy_static! {
     /// Patterns that indicate a process is waiting for input
@@ -46,6 +47,11 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 
 /// How long to wait for a process to read its input.
 const INPUT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait for the rest of the output after a process has ended.
+///
+/// Something the process started in the background can keep its output open indefinitely.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The latest output of a process, up to [`MAX_OUTPUT_BYTES`]
 #[derive(Default)]
@@ -172,6 +178,8 @@ pub struct Session {
     pub state: ProcessState,
     pub created_at: Instant,
     pub timeout_ms: Option<u64>,
+    /// Tasks that copy the output to the buffer
+    readers: Vec<JoinHandle<()>>,
 }
 
 impl Session {
@@ -191,6 +199,7 @@ impl Session {
             state: ProcessState::Running,
             created_at: Instant::now(),
             timeout_ms,
+            readers: Vec::new(),
         }
     }
 
@@ -218,7 +227,22 @@ impl Session {
         }
     }
 
+    /// Wait until the output of a process that has ended is in the buffer.
+    ///
+    /// Waits only once, for at most [`DRAIN_TIMEOUT`]. Output that arrives later is still kept.
+    async fn drain_output(&mut self) {
+        let readers = std::mem::take(&mut self.readers);
+        let _ = tokio::time::timeout(DRAIN_TIMEOUT, async {
+            for reader in readers {
+                let _ = reader.await;
+            }
+        })
+        .await;
+    }
+
     /// Update the state. Kills the process if it is past its timeout.
+    ///
+    /// When this returns that the process has ended, its output can be read in full.
     pub async fn check_status(&mut self) -> ProcessState {
         if self.state == ProcessState::TimedOut {
             return self.state.clone();
@@ -229,6 +253,7 @@ impl Session {
             self.state = ProcessState::Completed {
                 exit_code: status.code(),
             };
+            self.drain_output().await;
             return self.state.clone();
         }
 
@@ -238,6 +263,7 @@ impl Session {
                 eprintln!("Warning: Failed to kill process {}: {}", self.pid, e);
             }
             self.state = ProcessState::TimedOut;
+            self.drain_output().await;
             return self.state.clone();
         }
 
@@ -315,14 +341,16 @@ impl SessionManager {
         let pid = *next_pid;
         *next_pid += 1;
 
-        let session = Session::new(pid, command, child, stdin, timeout_ms);
+        let mut session = Session::new(pid, command, child, stdin, timeout_ms);
         let output_buffer = session.output_buffer.clone();
 
         if let Some(stdout) = stdout {
-            tokio::spawn(capture_output(stdout, "", output_buffer.clone()));
+            let reader = capture_output(stdout, "", output_buffer.clone());
+            session.readers.push(tokio::spawn(reader));
         }
         if let Some(stderr) = stderr {
-            tokio::spawn(capture_output(stderr, "[stderr] ", output_buffer));
+            let reader = capture_output(stderr, "[stderr] ", output_buffer);
+            session.readers.push(tokio::spawn(reader));
         }
 
         self.sessions.lock().await.insert(pid, session);
@@ -1119,8 +1147,6 @@ mod tests {
                 state,
                 ProcessState::Completed { .. } | ProcessState::TimedOut
             ) {
-                // Let the reader tasks finish
-                tokio::time::sleep(Duration::from_millis(50)).await;
                 return state;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1210,6 +1236,27 @@ mod tests {
         assert_eq!(output.last().unwrap(), "200000");
 
         assert!(manager.read_output(pid, false).await.unwrap().is_empty());
+    }
+
+    /// A background process that keeps the output open must not block the status check.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_background_process_does_not_block_completion() {
+        let manager = SessionManager::new();
+        let pid = manager
+            .create_session("sleep 10 & echo started".to_string(), None, None)
+            .await
+            .unwrap();
+
+        let start = Instant::now();
+        let state = wait_for_end(&manager, pid).await;
+        // The wait happens only once
+        manager.check_status(pid).await.unwrap();
+
+        assert_eq!(state, ProcessState::Completed { exit_code: Some(0) });
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let output = manager.read_output(pid, false).await.unwrap();
+        assert_eq!(output, ["started"]);
     }
 
     #[tokio::test]

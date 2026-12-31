@@ -148,8 +148,9 @@ impl Tool for ReadProcessOutputTool {
         .await;
         let manager = SESSION_MANAGER.lock().await;
 
-        let output = manager.read_output(input.pid, input.clear_buffer).await?;
+        // Status first: once it says that the process has ended, the output is complete
         let status = manager.check_status(input.pid).await?;
+        let output = manager.read_output(input.pid, input.clear_buffer).await?;
 
         let content = if output.is_empty() {
             format!("Process {}\nStatus: {:?}\nNo new output", input.pid, status)

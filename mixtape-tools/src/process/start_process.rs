@@ -141,12 +141,12 @@ impl Tool for StartProcessTool {
         // Give the process a moment to start
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        // Read initial output
-        let initial_output = manager.read_output(pid, false).await.unwrap_or_default();
+        // Status first: once it says that the process has ended, the output is complete
         let status = manager
             .check_status(pid)
             .await
             .unwrap_or(ProcessState::Running);
+        let initial_output = manager.read_output(pid, false).await.unwrap_or_default();
 
         let mut content = format!(
             "Started process: {}\nPID: {}\nStatus: {:?}\n",

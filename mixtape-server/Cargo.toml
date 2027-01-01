@@ -15,6 +15,7 @@ exclude = [".cargo-husky/", ".claude/", ".github/", ".idea/"]
 [features]
 default = []
 agui = []
+agentcore = []
 
 [dependencies]
 mixtape-core.workspace = true
@@ -39,3 +40,7 @@ axum-test = "16"
 [[example]]
 name = "basic_server"
 required-features = ["agui"]
+
+[[example]]
+name = "agentcore_server"
+required-features = ["agentcore"]
